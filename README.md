@@ -9,7 +9,7 @@
 1. 在项目根目录运行 `setup.cmd` 安装桌面依赖并构建。
 2. 双击 `start.cmd`。本机控制台默认使用 `http://127.0.0.1:17431/`。
 3. 在「设置与日志」保存 DeepSeek API Key，启用对话和人设优化，并查看 API 余额。密钥保存在 Windows 凭据管理器，也可由外部设置 `DEEPSEEK_API_KEY`。
-4. 需要语音唤醒时，运行 `powershell -NoProfile -File scripts/setup-local-asr.ps1` 按需安装 CPU FunASR。约 1 GB 的 SeACo-Paraformer 模型放在项目的 `models/funasr/final`，运行环境放在 `.runtime/asr`。安装完成后可离线识别。Git 仓库提供安装脚本和人声检测模型。
+4. 需要语音唤醒时，在「语音与模型 → 导入 ZIP」选择 `FunASR-Windows-x64-CPU.zip`。约 1.24 GB 的 ZIP 包含 Windows x64 Python 运行环境与 SeACo-Paraformer 权重。应用校验后解压到 `data/asr`，随后可以离线识别。开发时也可用 `powershell -NoProfile -File scripts/setup-local-asr.ps1` 在项目内准备 FunASR。
 
 首次使用麦克风时，在小肥鱼窗口内选择「允许」或「暂不开启」。麦克风采样先经本地 Silero 人声检测，再送入 FunASR。叫名字就能说一轮，也可以把名字和问题一起说。只叫名字时，角色会等你 10 秒。右键选择「开始长对话」可持续交流，静默超时或手动结束后回到唤醒模式。
 

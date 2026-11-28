@@ -16,7 +16,7 @@ import wave
 import av
 import numpy as np
 
-from .bundles import CancelledImport, child_environment, install_archive, wav_pcm, write_json
+from .bundles import CancelledImport, activate_bundle, child_environment, install_archive, wav_pcm, write_json
 
 
 LOG = logging.getLogger(__name__)
@@ -82,7 +82,7 @@ class VoiceJobs:
         self.current = {**self.current, 'phase':phase, 'progress':progress}
 
     def status(self):
-        return {**self.voices.status(), 'job':self.current}
+        return {**self.voices.status(), 'job':self.current,'asr_installed':self.runtime.asr.installed()}
 
     def start(self, kind, operation):
         if self.running:
@@ -112,8 +112,14 @@ class VoiceJobs:
     def import_zip(self, path):
         async def perform():
             engine, fingerprint, spec = await asyncio.to_thread(install_archive, path, self.voices.data,
-                                                                self.update, self.cancelled.is_set)
+                                                                self.update, self.cancelled.is_set, asr_store=self.runtime.asr_store)
             self.check()
+            if engine=='funasr':
+                await asyncio.to_thread(self.runtime.asr.close)
+                self.check()
+                activate_bundle(self.runtime.asr_store,engine,fingerprint)
+                await self.runtime.emit('state',self.runtime.snapshot())
+                return {'engine':engine}
             async with self.voices.lock:
                 await self.voices.stop()
                 self.voices.activate(engine, fingerprint)

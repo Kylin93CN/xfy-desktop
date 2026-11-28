@@ -17,6 +17,7 @@ from zipfile import ZipFile
 import httpx
 
 from services.agent.voice.tts import AudioResult
+from services.agent.voice.local_asr import MODEL_FILES
 
 
 class CancelledImport(ValueError):
@@ -27,6 +28,9 @@ NAMES = {'breeze': 'Breeze TTS 2', 'sovits': 'GPT-SoVITS V2'}
 IO_UNIT = 4 << 20
 MAX_AUDIO = 20 << 20
 CATALOG = Path(__file__).with_name('voice_catalog.json')
+TTS_FILES = ('app.py', 'runtime/python.exe', 'voice/reference.wav', 'voice/reference.txt')
+ASR_FILES = ('runtime/python.exe', 'runtime/python311.dll', 'runtime/python311._pth',
+             *(f'models/funasr/final/{name}' for name in MODEL_FILES))
 
 
 def write_json(path, value):
@@ -68,7 +72,27 @@ def safe_members(archive, root):
         yield entry, relative
 
 
-def install_archive(path, store, update, cancelled, catalog=None):
+def installed_bundles(store):
+    catalog = read_json(CATALOG, {})
+    active = read_json(store / 'active.json', {})
+    result = {}
+    for engine, digest in active.items():
+        spec = catalog.get(digest) if isinstance(digest, str) else None
+        if not spec or spec['engine'] != engine:
+            continue
+        root = store / 'bundles' / engine / digest[:16]
+        if (root / '.verified').is_file() and (root / 'runtime/python.exe').is_file():
+            result[engine] = {**spec, 'path':root, 'sha256':digest}
+    return result
+
+
+def activate_bundle(store, engine, digest):
+    active = read_json(store / 'active.json', {})
+    active[engine] = digest
+    write_json(store / 'active.json', active)
+
+
+def install_archive(path, store, update, cancelled, catalog=None, *, asr_store=None):
     path = local_file(path, '.zip')
     catalog = read_json(CATALOG, {}) if catalog is None else catalog
     size = path.stat().st_size
@@ -88,8 +112,14 @@ def install_archive(path, store, update, cancelled, catalog=None):
         if spec is None:
             raise ValueError('SHA-256 与发布目录不匹配，未运行 ZIP 里的程序。')
         engine = spec['engine']
+        required = TTS_FILES
+        if engine == 'funasr':
+            if asr_store is None:
+                raise ValueError('当前入口不支持 FunASR。')
+            store = asr_store
+            required = ASR_FILES
         destination = store / 'bundles' / engine / fingerprint[:16]
-        if (destination / '.verified').is_file() and (destination / 'runtime/python.exe').is_file():
+        if (destination / '.verified').is_file() and all((destination / name).is_file() for name in required):
             return engine, fingerprint, spec
         destination.parent.mkdir(parents=True, exist_ok=True)
         with ZipFile(source) as bundle, tempfile.TemporaryDirectory(dir=destination.parent, prefix='extract-') as stage:
@@ -115,9 +145,8 @@ def install_archive(path, store, update, cancelled, catalog=None):
                         output.write(block)
                         total += len(block)
                         update('正在解压', 35 + total * 64 // max(expanded, 1))
-            required = ('app.py', 'runtime/python.exe', 'voice/reference.wav', 'voice/reference.txt')
             if any(not (payload / name).is_file() for name in required):
-                raise ValueError('离线包缺少运行时或默认音色。')
+                raise ValueError('离线包缺少运行时或模型文件。')
             (payload / '.verified').write_text(fingerprint, 'ascii')
             payload.replace(destination)
         return engine, fingerprint, spec
@@ -144,22 +173,10 @@ class PortableVoices:
         self.owner = None
 
     def installed(self):
-        catalog = read_json(CATALOG, {})
-        active = read_json(self.data / 'active.json', {})
-        result = {}
-        for engine, digest in active.items():
-            spec = catalog.get(digest)
-            if spec is None or spec['engine'] != engine:
-                continue
-            root = self.data / 'bundles' / engine / digest[:16]
-            if (root / '.verified').is_file() and (root / 'runtime/python.exe').is_file():
-                result[engine] = {**spec, 'path': root, 'sha256': digest}
-        return result
+        return {engine:bundle for engine,bundle in installed_bundles(self.data).items() if engine in NAMES}
 
     def activate(self, engine, digest):
-        existing = read_json(self.data/'active.json', {})
-        existing[engine] = digest
-        write_json(self.data/'active.json', existing)
+        activate_bundle(self.data, engine, digest)
 
     def custom_voices(self):
         voices = self.data/'voices'

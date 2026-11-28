@@ -12,10 +12,26 @@ from httpx import Response
 import numpy as np
 
 from services.mvp.app import create_app
-from services.mvp.bundles import CancelledImport, install_archive
+from services.mvp.bundles import ASR_FILES, CancelledImport, install_archive
 
 
 class OfflineImportTests(unittest.TestCase):
+    def test_funasr_archive_is_imported_into_the_asr_store(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            path=root/'funasr.zip'
+            with ZipFile(path,'w') as archive:
+                for name in ASR_FILES:
+                    archive.writestr(f'offline/{name}','fixture')
+            digest=hashlib.sha256(path.read_bytes()).hexdigest()
+            catalog={digest:{'engine':'funasr','root':'offline','bytes':path.stat().st_size}}
+            engine, fingerprint, _=install_archive(path,root/'tts',lambda *_:None,lambda:False,catalog,asr_store=root/'asr')
+            self.assertEqual((engine,fingerprint),('funasr',digest))
+            target=root/'asr/bundles/funasr'/digest[:16]
+            self.assertEqual((target/'.verified').read_text('ascii'),digest)
+            self.assertTrue((target/'models/funasr/final/model.pt').is_file())
+            self.assertFalse((root/'tts').exists())
+
     def import_payload(self, directory, extra=None, cancelled=lambda: False):
         path = directory/'voice.zip'
         with ZipFile(path, 'w') as archive:

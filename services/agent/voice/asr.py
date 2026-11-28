@@ -7,11 +7,11 @@ from .speech_activity import speech_span
 
 
 class ASRManager:
-    def __init__(self,db,root=None):
+    def __init__(self,db,root,bundle):
         self.db=db
         self.lock=threading.Lock()
         self.simplifier=None
-        self.local=LocalASR(Path(root or Path(__file__).resolve().parents[3]))
+        self.local=LocalASR(Path(root),bundle)
         self.context_words=lambda:[]
 
     def words(self):

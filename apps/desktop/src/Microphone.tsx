@@ -3,7 +3,7 @@ import {api} from "./api";
 import type {Settings} from "./types";
 import worklet from "./voice-capture.worklet.js?url&no-inline";
 
-export default function Microphone({enabled,busy,settings,awake,report}:{enabled:boolean;busy:boolean;settings:Settings;awake?:string;report:(message:string)=>void}) {
+export default function Microphone({enabled,installed,busy,settings,awake,report}:{enabled:boolean;installed:boolean;busy:boolean;settings:Settings;awake?:string;report:(message:string)=>void}) {
   const now=useRef({busy,settings,report});now.current={busy,settings,report};
   const meter=useRef<HTMLSpanElement>(null);
   const [phase,setPhase]=useState("关闭");
@@ -63,6 +63,7 @@ export default function Microphone({enabled,busy,settings,awake,report}:{enabled
         };
         await context.resume();
         if(closed)return;
+        if(!installed){setPhase("等待安装 FunASR");return;}
         setPhase("准备识别模型");
         await api('/asr/prepare','POST');
         if(!closed){ready=true;setPhase("监听中");}
@@ -70,7 +71,7 @@ export default function Microphone({enabled,busy,settings,awake,report}:{enabled
     }
     void start();
     return ()=>{closed=true;clearMeter();stream?.getTracks().forEach(track=>track.stop());if(context?.state!=="closed")void context?.close().catch(()=>{});};
-  },[enabled]);
+  },[enabled,installed]);
   return <span className="status-chip" data-active={enabled&&phase!=="未就绪"} title="麦克风输入声量">
     <span className="mic-wave" aria-hidden="true" ref={meter}>{Array.from({length:7},(_,index)=><i key={index}/>)}</span>
     <span>{enabled&&awake?`已唤醒 · ${awake}`:phase}</span>

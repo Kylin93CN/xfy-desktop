@@ -108,7 +108,7 @@ def main():
     import uvicorn
     text=os.environ.get('PORT','17324')
     if not text.isascii() or not text.isdigit() or not 1<=int(text)<=65535:raise SystemExit('PORT must be 1-65535.')
-    port=int(text);app=create_app()
+    port=int(text);app=create_app(ASREngine(os.environ.get('XFY_ASR_MODELS')))
     server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=port,log_level='warning',access_log=False,timeout_graceful_shutdown=25))
     app.state.shutdown=lambda:setattr(server,'should_exit',True)
     record=Path(os.environ.get('MYPET_ASR_STATE') or ROOT/'.runtime/asr')/'service.json';record.parent.mkdir(parents=True,exist_ok=True)

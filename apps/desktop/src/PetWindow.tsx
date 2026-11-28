@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
-import {LogOut,Mic,MicOff,Monitor} from "lucide-react";
+import {LogOut,Mic,MicOff,Monitor,Wallet} from "lucide-react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {emitTo} from "@tauri-apps/api/event";
 import {getCurrentWindow} from "@tauri-apps/api/window";
@@ -7,9 +7,10 @@ import {api} from "./api";
 import {useAppearance,type Appearance} from "./appearance";
 import {useDesktopConnection} from "./desktopConnection";
 import {chooseIdle} from "./weightedIdle";
-import {animationUrl,type Clip,type Frame,type Role} from "./types";
+import {animationUrl,balanceAmount,type Clip,type DeepSeekBalance,type Frame,type Role} from "./types";
 
 type PetRole=Pick<Role,"id"|"visible"|"animations"|"idle_animations"|"animation_scale"|"audio"> & {name:string};
+type MenuBalance={status:'loading'}|{status:'ready';result:DeepSeekBalance}|{status:'error';message:string};
 export function Fish({phase="idle"}:{phase?:string}) {
   return <div className="fish" data-phase={phase} aria-hidden="true"><i/><i/><b/><span/></div>;
 }
@@ -24,6 +25,8 @@ export default function PetWindow({identifier}:{identifier:string}) {
   const [menu,setMenu]=useState<{x:number;y:number}|null>(null);
   const menuElement=useRef<HTMLDivElement>(null);
   const [menuError,setMenuError]=useState('');
+  const [balance,setBalance]=useState<MenuBalance>();
+  const balanceRequest=useRef(0);
   const [continuous,setContinuous]=useState(false);
   const [appearance,setAppearance]=useState<Appearance>();
   useAppearance(appearance);
@@ -63,10 +66,21 @@ export default function PetWindow({identifier}:{identifier:string}) {
     if(!menu||!element)return;
     element.style.left=`${Math.max(6,Math.min(menu.x,window.innerWidth-element.offsetWidth-6))}px`;
     element.style.top=`${Math.max(6,Math.min(menu.y,window.innerHeight-element.offsetHeight-6))}px`;
-  },[menu]);
+  },[menu,balance]);
   function menuAction(action:()=>Promise<unknown>){
     setMenu(null);
     void action().catch(error=>setMenuError(String(error)));
+  }
+  async function showBalance(){
+    if(balance?.status==='loading')return;
+    const request=++balanceRequest.current;
+    setBalance({status:'loading'});
+    try{
+      const result=await api<DeepSeekBalance>('/deepseek/balance');
+      if(request===balanceRequest.current)setBalance({status:'ready',result});
+    }catch(error){
+      if(request===balanceRequest.current)setBalance({status:'error',message:(error as Error).message});
+    }
   }
   const wanted=(phase==="idle"&&idle)||role?.animations[phase]||role?.animations.idle;
   const clip=clips.find(item=>item.id===wanted&&item.enabled);
@@ -76,6 +90,7 @@ export default function PetWindow({identifier}:{identifier:string}) {
     onContextMenu={event=>{
       if(!isTauri())return;
       event.preventDefault();setMenuError('');
+      balanceRequest.current++;setBalance(undefined);
       void getCurrentWindow().setFocus().catch(()=>{});
       setMenu({x:event.clientX,y:event.clientY});
     }} onPointerDown={event=>{
@@ -105,6 +120,14 @@ export default function PetWindow({identifier}:{identifier:string}) {
       <button role="menuitem" autoFocus onClick={()=>menuAction(()=>continuous?
         api(`/asr/conversation/${identifier}`,'PUT',{enabled:false}):emitTo('main','pet-start-conversation',identifier))}>
         {continuous?<MicOff size={16}/>:<Mic size={16}/>}<span>{continuous?'结束长对话':'开始长对话'}</span>
+      </button>
+      <button role="menuitem" type="button" aria-label="查询 DeepSeek 余额" aria-disabled={balance?.status==='loading'}
+        title={balance?.status==='error'?balance.message:undefined} onClick={()=>void showBalance()}>
+        <Wallet size={16}/><span className="pet-menu-balance" aria-live="polite">
+          {!balance?'DeepSeek 余额':balance.status==='loading'?'正在查询…':balance.status==='error'?'查询失败 · 重试':
+            balance.result.balance_infos.length?balance.result.balance_infos.map(row=><span key={row.currency}>{balanceAmount(row)}</span>):
+            (balance.result.is_available?'暂无余额记录':'余额不足')}
+        </span>
       </button>
       <div className="pet-menu-divider" role="separator"/>
       <button role="menuitem" className="pet-quit" onClick={()=>menuAction(()=>invoke('exit_desktop'))}><LogOut size={16}/><span>退出</span></button>

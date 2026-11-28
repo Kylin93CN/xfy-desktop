@@ -5,10 +5,9 @@ import {Clock3,FolderOpen,Moon,RefreshCw,Sparkles,Sun,Upload} from "lucide-react
 import {api} from "./api";
 import type {Appearance} from "./appearance";
 import CommaListInput from "./CommaListInput";
-import {animationUrl,edgeVoices,phases,voiceEngines,type Clip,type Phase,type Role,type Settings,type Snapshot,type VoiceEngine,type VoiceStatus} from "./types";
+import {animationUrl,balanceAmount,edgeVoices,phases,voiceEngines,type Clip,type DeepSeekBalance,type Phase,type Role,type Settings,type Snapshot,type VoiceEngine,type VoiceStatus} from "./types";
 
 type Report=(message:string,error?:boolean)=>void;
-type DeepSeekBalance={is_available:boolean;balance_infos:{currency:'CNY'|'USD';total_balance:string}[]};
 
 export function useClips(roleId:string,revision:number,report:Report){
   const [result,setResult]=useState<{roleId:string;clips:Clip[]}>({roleId:"",clips:[]});
@@ -184,7 +183,7 @@ export function Animations({role,clips,report,refresh}:{role:Role;clips:Clip[];r
   </section>;
 }
 
-export function Preferences({state,report}:{state:Snapshot;report:Report}){
+export function Preferences({state,report,openVoice}:{state:Snapshot;report:Report;openVoice:()=>void}){
   const [value,setValue]=useState(state.settings),[key,setKey]=useState('');
   const [configured,setConfigured]=useState(state.key_configured);
   const [balance,setBalance]=useState<DeepSeekBalance>();
@@ -225,17 +224,16 @@ export function Preferences({state,report}:{state:Snapshot;report:Report}){
         <div role="status" className="balance-values">
           {!configured?<span className="muted">保存 API Key 后可查询</span>:balanceLoading?<span className="muted">正在查询…</span>:
             balanceError?<span className="muted">{balanceError}</span>:balance&&<>
-              {balance.balance_infos.map(row=><strong key={row.currency}>{row.currency==='CNY'?'¥':'US$'}{row.total_balance}</strong>)}
+              {balance.balance_infos.map(row=><strong key={row.currency}>{balanceAmount(row)}</strong>)}
               {!balance.is_available&&<span className="muted">余额不足</span>}
               {balance.is_available&&!balance.balance_infos.length&&<span className="muted">暂无余额记录</span>}
             </>}
         </div>
       </div><button type="button" className="secondary" disabled={!configured||balanceLoading} onClick={()=>refreshBalance(value=>value+1)}><RefreshCw size={15}/>刷新余额</button></div>
     </section>
-    <section className="panel"><h2>本地语音识别</h2>
+    <section className="panel"><div className="section-head"><h2>本地语音识别</h2><button className="secondary" onClick={openVoice}>前往导入</button></div>
       <p><strong>FunASR · SeACo-Paraformer</strong> · {state.asr_installed?'已安装':'未安装'}</p>
-      <p className="muted">人声检测在本机运行。FunASR 模型约 1 GB，按需安装在项目的 <code>models/funasr/final</code>。</p>
-      {!state.asr_installed&&<p className="muted">在项目目录运行 <code>powershell -NoProfile -File scripts/setup-local-asr.ps1</code> 安装。</p>}
+      <p className="muted">导入 ZIP 后，在本机进行人声检测和转写。</p>
       <label>识别热词<CommaListInput value={value.asr_hotwords} onChange={asr_hotwords=>update({asr_hotwords})}/></label>
       <div className="form-grid"><label>静默结束一句（秒）<input type="number" step={.1} min={.3} max={3} value={value.silence_seconds}
         onChange={event=>update({silence_seconds:event.target.valueAsNumber})}/></label>

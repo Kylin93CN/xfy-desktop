@@ -212,7 +212,7 @@ export default function App() {
     <div className="workspace">
       <header className="top-bar"><div className="top-location"><span>桌面伙伴</span><ChevronRight size={14}/><strong>{page.title}</strong></div><div className="toolbar">
         <span className="connection" data-ready={connected}><i/>{connected?"本机已连接":"正在连接"}</span>
-        {state&&<Microphone enabled={micOn} busy={Boolean(state.run_id)} settings={state.settings} awake={awake} report={report}/>}
+        {state&&<Microphone enabled={micOn} installed={state.asr_installed} busy={Boolean(state.run_id)} settings={state.settings} awake={awake} report={report}/>}
         <button aria-pressed={mic&&microphone.allowed} disabled={!microphone.ready} onClick={()=>{
           if(mic&&microphone.allowed){void api('/asr/stop','POST').catch(()=>{});setMic(false);}
           else void microphone.request().then(setMic);
@@ -239,7 +239,7 @@ export default function App() {
             await api('/roles','PUT',{...role,voice:{...role.voice,provider:'gpt_sovits',custom_id:id}});
             report('已将训练音色应用到当前角色。',false);
           }}/>}
-          {section==='settings'&&<><Preferences state={state} report={report}/><div className="two-column logs">
+          {section==='settings'&&<><Preferences state={state} report={report} openVoice={()=>navigate('voice')}/><div className="two-column logs">
             {[{title:"最近识别（最多 10 条）",notes:state.asr_history},{title:"运行日志",notes:state.notices}].map(group=><section key={group.title} className="card"><h2>{group.title}</h2>
               {group.notes.length?<ol>{group.notes.map((entry,index)=><li key={`${entry.time}-${index}`}><time>{new Date(entry.time).toLocaleTimeString()}</time>{entry.text}</li>)}</ol>:<p className="muted">暂无记录</p>}
             </section>)}

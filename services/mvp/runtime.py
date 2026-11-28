@@ -15,7 +15,7 @@ from services.agent.voice.tts import WindowsTTS
 
 from .adapters import EdgeTTS
 from .breeze_tts import BreezeTTS
-from .bundles import PortableVoices
+from .bundles import PortableVoices, installed_bundles
 from .dialogue import Dialogue
 from .models import Role, Settings, keyword, match_wake
 from .voice_jobs import VoiceJobs
@@ -44,7 +44,8 @@ class Runtime(Dialogue):
         self.provider = Provider(self.db)
         self.portable = PortableVoices(data)
         self.voice_jobs = VoiceJobs(self)
-        self.asr = ASRManager(self.db, root)
+        self.asr_store = data / 'asr'
+        self.asr = ASRManager(self.db, root, lambda:installed_bundles(self.asr_store).get('funasr'))
         self.clients = set()
         self.console_clients = 0
         self.paused = False

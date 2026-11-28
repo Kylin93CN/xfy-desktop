@@ -5,7 +5,7 @@ import {api} from "./api";
 import {edgeVoices,voiceEngines,type Role,type VoiceEngine,type VoiceStatus} from "./types";
 
 const engineNames={breeze:"Breeze TTS 2",sovits:"GPT-SoVITS V2"};
-const initial:VoiceStatus={engines:{},voices:[],job:null,running:null};
+const initial:VoiceStatus={engines:{},voices:[],job:null,running:null,asr_installed:false};
 const engineState={stopped:'已关闭',starting:'正在启动',running:'运行中',stopping:'正在关闭'};
 
 export default function VoiceCenter({role,onRecording,onApply,report,requestMicrophone}:{role:Role;onRecording:(recording:boolean)=>void;requestMicrophone:()=>Promise<boolean>;
@@ -122,7 +122,7 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
   return <div className="stack">
     <section className="panel">
       <div className="section-head"><h2>本地语音服务</h2><button disabled={!available||working||!!pendingService} onClick={()=>void importPackage()}><FileArchive size={17}/>导入 ZIP</button></div>
-      <p className="muted">从网盘下载后，选择原始 ZIP。软件会校验并自动解压，安装后可直接试听。</p>
+      <p className="muted">选择下载的 FunASR 或 TTS 原始 ZIP。软件会校验并自动解压。</p>
       <div className="engines">{Object.entries(engineNames).map(([id,label])=>{
         const installed=status.engines[id];
         const phase=pendingService?.id===id?(pendingService.enabled?'starting':'stopping'):installed?.state;
@@ -134,7 +134,12 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
               {phase==='running'?'关闭':'启动'} {label}
             </button></div></>}
         </article>;
-      })}</div>
+      })}
+        <article className="engine" aria-label="FunASR">
+          <div className="section-head"><strong>FunASR</strong><span className="service-state">{status.asr_installed?'已安装':'未安装'}</span></div>
+          <span className="muted">中文语音识别 · CPU 离线</span>
+        </article>
+      </div>
       {status.job&&<div className="job" role="status"><strong>{status.job.kind==='train'?'音色训练':'语音包导入'} · {status.job.phase}</strong>
         <progress max={100} value={status.job.progress} aria-label="语音任务进度"/>
         {status.job.message&&<p className="problem">{status.job.message}</p>}

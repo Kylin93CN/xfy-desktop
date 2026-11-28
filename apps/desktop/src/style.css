@@ -222,14 +222,16 @@ html:has(.pet-mode), body.pet-mode { background: transparent; overflow: hidden; 
 .pet-name { margin: 3px 2px 7px; color: #fff; text-shadow: 0 1px 4px #0b1424,0 1px 7px #0b1424; font-size: 13px; }
 .pet-bubble { position: absolute; z-index: 1; top: 7px; inset-inline: 0; margin: 0 auto; width: max-content; max-width: 88%; border-radius: 12px 12px 12px 4px; background: var(--panel); border: 1px solid var(--border); color: var(--text); padding: 9px 13px; box-shadow: var(--popup-shadow); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 38%; overflow: auto; }
 .pet-menu, .pet-menu-error { position: absolute; z-index: 2; background: var(--panel); border: 1px solid var(--border); color: var(--text); box-shadow: var(--popup-shadow); border-radius: 11px; }
-.pet-menu { width: min(212px,calc(100% - 12px)); display: grid; gap: 3px; padding: 5px; }
-.pet-menu-heading { display: flex; align-items: center; gap: 8px; padding: 6px 8px 8px; border-bottom: 1px solid var(--border); }
-.pet-menu-heading > span { display: grid; place-items: center; width: 32px; height: 32px; flex: none; border-radius: 7px; background: var(--accent-soft); color: var(--accent-label); }
-.pet-menu-heading img { width: 26px; height: 26px; object-fit: contain; }
-.pet-menu-heading strong, .pet-menu-heading small { display: block; line-height: 1.4; overflow-wrap: anywhere; }
+.pet-menu { width: min(168px,calc(100% - 12px)); display: grid; gap: 3px; padding: 5px; }
+.pet-menu-heading { display: grid; grid-template-columns: 26px minmax(0,1fr) 26px; align-items: center; gap: 5px; padding: 5px 6px 7px; text-align: center; border-bottom: 1px solid var(--border); }
+.pet-menu-heading > span { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-label); }
+.pet-menu-heading img { width: 23px; height: 23px; object-fit: contain; }
+.pet-menu-heading strong, .pet-menu-heading small { display: block; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pet-menu-heading strong { font-size: 13px; }
 .pet-menu-heading small { font-size: 10px; }
-.pet-menu button { justify-content: flex-start; text-align: left; min-height: 33px; padding: 5px 8px; border-color: transparent; background: transparent; white-space: nowrap; font-size: 12px; }
+.pet-menu button { display: grid; grid-template-columns: 16px minmax(0,1fr) 16px; gap: 4px; text-align: center; min-height: 32px; padding: 4px 6px; border-color: transparent; background: transparent; font-size: 12px; }
+.pet-menu button > span { grid-column: 2; min-width: 0; }
+.pet-menu-balance { display: grid; gap: 2px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .pet-menu button:hover { background: var(--accent-soft); color: var(--accent-label); }
 .pet-menu button:focus-visible { outline-offset: -1px; }
 .pet-menu button.pet-quit { color: var(--danger); }

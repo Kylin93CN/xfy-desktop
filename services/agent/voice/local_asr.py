@@ -10,17 +10,26 @@ import httpx
 from ..providers.base import credential_get,credential_set
 
 
+MODEL_FILES = ('model.pt','configuration.json','config.yaml','am.mvn','seg_dict','tokens.json')
+
+
 class LocalASR:
-    def __init__(self,root):
+    def __init__(self,root,bundle):
         self.root=Path(root);self.process=None;self.ready=False;self.instance=None;self.lock=threading.Lock();self.log=None;self.generation=0
+        self.bundle=bundle
 
     def url(self,config):
         return 'http://127.0.0.1:'+str(config.get('local_asr_port',17434))
 
+    def installation(self):
+        bundle=self.bundle()
+        if bundle:
+            return bundle['path']/'runtime/python.exe',bundle['path']/'models/funasr'
+        return self.root/'.runtime/asr/Scripts/python.exe',self.root/'models/funasr'
+
     def installed(self):
-        model=self.root/'models/funasr/final'
-        return (self.root/'.runtime/asr/Scripts/python.exe').is_file() and all(
-            (model/name).is_file() for name in ('model.pt','configuration.json','config.yaml','am.mvn','seg_dict','tokens.json'))
+        python, models = self.installation()
+        return python.is_file() and all((models/'final'/name).is_file() for name in MODEL_FILES)
 
     def headers(self):
         token=credential_get('local_asr.token')
@@ -43,14 +52,15 @@ class LocalASR:
             if self.ready:return
             health=self.health(config)
             if not health:
-                if not self.installed():raise ValueError('请运行 scripts/setup-local-asr.ps1 安装本项目的 FunASR。')
+                if not self.installed():raise ValueError('请在「语音与模型」导入 FunASR 离线 ZIP。')
+                python, models = self.installation()
                 if not credential_get('local_asr.token'):credential_set('local_asr.token',secrets.token_urlsafe(32))
                 state=self.root/'.runtime/asr-state';state.mkdir(parents=True,exist_ok=True)
                 self.log=(state/'service.log').open('a',encoding='utf-8')
                 env={k:v for k,v in os.environ.items() if k.upper() in {'PATH','SYSTEMROOT','WINDIR','TEMP','TMP','APPDATA','LOCALAPPDATA','USERPROFILE'}}
                 env.update(PYTHONUTF8='1',PYTHONIOENCODING='utf-8',HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1',MODELSCOPE_OFFLINE='1',
-                           MYPET_ASR_STATE=str(state),PORT=str(config.get('local_asr_port',17434)))
-                self.process=subprocess.Popen([str(self.root/'.runtime/asr/Scripts/python.exe'),'-u',str(self.root/'services/local_asr/server.py')],cwd=self.root,env=env,stdin=subprocess.DEVNULL,stdout=self.log,stderr=self.log,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+                           MYPET_ASR_STATE=str(state),XFY_ASR_MODELS=str(models),PORT=str(config.get('local_asr_port',17434)))
+                self.process=subprocess.Popen([str(python),'-B','-u',str(self.root/'services/local_asr/server.py')],cwd=self.root,env=env,stdin=subprocess.DEVNULL,stdout=self.log,stderr=self.log,creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
             deadline=time.monotonic()+120
             while time.monotonic()<deadline:
                 if generation!=self.generation:raise ValueError('本地 ASR 请求已取消。')
