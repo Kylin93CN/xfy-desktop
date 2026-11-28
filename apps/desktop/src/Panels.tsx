@@ -1,0 +1,172 @@
+import {useEffect,useRef,useState} from "react";
+import {invoke,isTauri} from "@tauri-apps/api/core";
+import {getCurrentWindow} from "@tauri-apps/api/window";
+import {FolderOpen,Plus,Upload} from "lucide-react";
+import {api} from "./api";
+import CommaListInput from "./CommaListInput";
+import LocalPathInput from "./LocalPathInput";
+import {animationUrl,phases,type Clip,type Phase,type Role,type Settings,type Snapshot,type VoiceStatus} from "./types";
+
+type Report=(message:string,error?:boolean)=>void;
+
+export function useClips(roleId:string,revision:number,report:Report){
+  const [result,setResult]=useState<{roleId:string;clips:Clip[]}>({roleId:"",clips:[]});
+  const notify=useRef(report);notify.current=report;
+  useEffect(()=>{
+    let live=true;
+    if(roleId)void api<{manifest:{clips:Clip[]}}>(`/animations?role_id=${encodeURIComponent(roleId)}`).then(value=>{
+      if(live)setResult({roleId,clips:value.manifest.clips});
+    }).catch(error=>{if(live)notify.current(error.message);});
+    return ()=>{live=false;};
+  },[roleId,revision]);
+  return result.roleId===roleId?result.clips:[];
+}
+
+export function Roles({role,clips,report,onSelect}:{role:Role;clips:Clip[];report:Report;onSelect:(id:string)=>void}) {
+  const [draft,setDraft]=useState(role),[dirty,setDirty]=useState(false),[newName,setNewName]=useState("");
+  const [voices,setVoices]=useState<VoiceStatus['voices']>([]),[busy,setBusy]=useState(false);
+  useEffect(()=>{if(!dirty)setDraft(role);},[role,dirty]);
+  useEffect(()=>{void api<VoiceStatus>('/tts/status').then(state=>setVoices(state.voices)).catch(()=>{});},[]);
+  const enabled=clips.filter(clip=>clip.enabled);
+  function edit(value:Partial<Role>){setDraft(previous=>({...previous,...value}));setDirty(true);}
+  async function save(){
+    setBusy(true);
+    try{const saved=await api<Role>('/roles','PUT',{...draft,animation_ids:role.animation_ids});setDraft(saved);setDirty(false);report('已保存角色。',false);}
+    catch(error){report((error as Error).message);}finally{setBusy(false);}
+  }
+  async function create(){
+    try{const added=await api<Role>('/roles','POST',{name:newName.trim()});setNewName('');onSelect(added.id);}
+    catch(error){report((error as Error).message);}
+  }
+  const voice=draft.voice;
+  return <div className="stack">
+    <section className="panel">
+      <div className="section-head"><h2>角色档案</h2><button disabled={!dirty||busy} onClick={()=>void save()}>保存角色</button></div>
+      <div className="form-grid"><label>名字<input value={draft.persona.identity.name} onChange={event=>edit({persona:{...draft.persona,
+        identity:{...draft.persona.identity,name:event.target.value}}})}/></label>
+        <label>唤醒词<CommaListInput value={draft.wake_words} onChange={wake_words=>edit({wake_words})}/></label></div>
+      <label>人设<textarea rows={3} value={draft.persona.identity.role??''} onChange={event=>edit({persona:{...draft.persona,
+        identity:{...draft.persona.identity,role:event.target.value}}})}/></label>
+      <div className="form-grid"><label className="check"><input type="checkbox" checked={draft.visible} onChange={event=>edit({visible:event.target.checked})}/>显示在桌面</label>
+        <label>动画比例 {Math.round(draft.animation_scale*100)}%<input type="range" min={.5} max={2} step={.05} value={draft.animation_scale}
+          onChange={event=>edit({animation_scale:event.target.valueAsNumber})}/></label></div>
+    </section>
+    <section className="panel"><h2>角色声音</h2>
+      <div className="form-grid"><label>声音引擎<select value={voice.provider} onChange={event=>edit({voice:{...voice,provider:event.target.value}})}>
+        <option value="auto">自动 · 优先可莉</option><option value="windows">Windows 系统音色</option><option value="edge">在线 Edge TTS</option>
+        <option value="breeze">Breeze TTS 2</option><option value="gpt_sovits">本地 GPT-SoVITS</option><option value="remote_gpt_sovits">远端 GPT-SoVITS</option>
+      </select></label><label>角色音色<select value={voice.custom_id} onChange={event=>edit({voice:{...voice,custom_id:event.target.value}})}>
+        <option value="">随包默认音色</option>{voices.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>
+      {voice.provider==='remote_gpt_sovits'&&<label>GPT-SoVITS 服务地址<input value={voice.remote_url} placeholder="http://192.168.x.x:端口"
+        onChange={event=>edit({voice:{...voice,remote_url:event.target.value}})}/></label>}
+      {voice.provider==='breeze'&&<label>Breeze 语气描述<input value={voice.breeze.instruction} onChange={event=>edit({voice:{...voice,breeze:{...voice.breeze,instruction:event.target.value}}})}/></label>}
+      {voice.provider.includes('gpt_sovits')&&<div className="form-grid">{(['temperature','top_p','top_k'] as const).map(key=><label key={key}>{key}
+        <input type="number" step={key==='top_k'?1:.05} value={voice[key]} onChange={event=>edit({voice:{...voice,[key]:event.target.valueAsNumber}})}/></label>)}</div>}
+      <div className="form-grid"><label className="check"><input type="checkbox" checked={voice.enabled}
+        onChange={event=>edit({voice:{...voice,enabled:event.target.checked}})}/>语音回复</label><label>语速<input type="number" min={.55} max={1.6} step={.05}
+        value={voice.speed} onChange={event=>edit({voice:{...voice,speed:event.target.valueAsNumber}})}/></label></div>
+    </section>
+    <section className="panel"><h2>状态动画</h2><div className="form-grid">{Object.entries(phases).map(([phase,label])=><label key={phase}>{label}
+      <select value={draft.animations[phase as Phase]??''} onChange={event=>{
+        const animations={...draft.animations};
+        if(event.target.value)animations[phase as Phase]=event.target.value;else delete animations[phase as Phase];
+        edit({animations});
+      }}><option value="">系统动画</option>{enabled.map(clip=><option value={clip.id} key={clip.id}>{clip.label}</option>)}</select></label>)}</div>
+      <label className="check"><input type="checkbox" checked={draft.audio} onChange={event=>edit({audio:event.target.checked})}/>播放动画自带声音</label>
+      {enabled.length>0&&<div className="weighted"><h3>待机权重</h3>{enabled.map(clip=>{
+        const value=draft.idle_animations.find(item=>item.animation===clip.id)?.weight??0;
+        return <label key={clip.id} className="row"><span>{clip.label}</span><input aria-label={`${clip.label}的待机权重`} type="number" min={0} max={100} value={value}
+          onChange={event=>{
+            const weight=event.target.valueAsNumber;
+            const rest=draft.idle_animations.filter(item=>item.animation!==clip.id);
+            edit({idle_animations:weight>0?[...rest,{animation:clip.id,weight}]:rest});
+          }}/></label>;
+      })}</div>}
+    </section>
+    <section className="panel"><h2>管理角色</h2><div className="form-row"><label>新角色名字<input value={newName} onChange={event=>setNewName(event.target.value)}/></label>
+      <button className="secondary" disabled={!newName.trim()} onClick={()=>void create()}><Plus size={16}/>添加角色</button></div>
+      {role.id!=='default'&&<button className="danger" onClick={()=>{if(window.confirm(`删除角色「${role.persona.identity.name}」？`))
+        void api(`/roles/${role.id}`,'DELETE').then(()=>onSelect('default')).catch(error=>report(error.message));}}>删除当前角色</button>}
+    </section>
+  </div>;
+}
+
+export function Animations({role,clips,report,refresh}:{role:Role;clips:Clip[];report:Report;refresh:()=>void}){
+  const [search,setSearch]=useState(''),[selected,setSelected]=useState(''),[label,setLabel]=useState(''),[enabled,setEnabled]=useState(true);
+  const [loading,setLoading]=useState(false);
+  const input=useRef<HTMLInputElement>(null);
+  const chosen=clips.find(clip=>clip.id===selected);
+  function select(clip:Clip){setSelected(clip.id);setLabel(clip.label);setEnabled(clip.enabled);}
+  async function importFiles(files:FileList|File[]){
+    if(!files.length)return;
+    setLoading(true);
+    try{
+      for(const file of Array.from(files)){
+        const body=new FormData();body.set('role_id',role.id);body.set('file',file);
+        await api('/animations/import','POST',body);
+      }
+      refresh();
+    }catch(error){report((error as Error).message);}finally{setLoading(false);}
+  }
+  useEffect(()=>{
+    if(!isTauri())return;
+    let done=false,detach:(()=>void)|undefined;
+    void getCurrentWindow().onDragDropEvent(async event=>{
+      if(event.payload.type!=='drop'||done)return;
+      try{
+        for(const path of event.payload.paths)await api('/animations/import-local','POST',{path,role_id:role.id});
+        refresh();
+      }catch(error){report((error as Error).message);}
+    }).then(off=>{if(done)off();else detach=off;});
+    return ()=>{done=true;detach?.();};
+  },[role.id,refresh,report]);
+  async function reveal(clipId?:string){
+    try{await invoke('open_animation_directory',{roleId:role.id,clipId,selectFile:!!clipId});}catch(error){report(String(error));}
+  }
+  const filtered=clips.filter(clip=>clip.label.toLowerCase().includes(search.trim().toLowerCase()));
+  return <section className="panel">
+    <div className="section-head"><h2>{role.persona.identity.name}的动画</h2><button className="secondary" onClick={()=>void reveal()} disabled={!isTauri()}><FolderOpen size={16}/>打开目录</button></div>
+    <button className="drop-area" disabled={loading} onClick={()=>input.current?.click()} onDragOver={event=>event.preventDefault()}
+      onDrop={event=>{event.preventDefault();void importFiles(event.dataTransfer.files);}}><Upload size={20}/>{loading?'正在导入':'拖入 WebM 或 MP4，或选择文件'}</button>
+    <input type="file" hidden ref={input} accept=".webm,.mp4" multiple onChange={event=>{if(event.target.files)void importFiles(event.target.files);event.target.value='';}}/>
+    <div className="asset-layout"><div><label>搜索动画<input value={search} onChange={event=>setSearch(event.target.value)}/></label>
+      <div className="asset-list">{filtered.map(clip=><button className="secondary" aria-pressed={clip.id===selected} onClick={()=>select(clip)} key={clip.id}>{clip.label}</button>)}</div>
+      {!filtered.length&&<p className="muted">没有匹配的动画。</p>}</div>
+      {chosen&&<div className="asset-preview"><video controls playsInline loop src={animationUrl(chosen)}/>
+        <label>动画名称<input value={label} onChange={event=>setLabel(event.target.value)}/></label>
+        <label className="check"><input type="checkbox" checked={enabled} onChange={event=>setEnabled(event.target.checked)}/>启用</label>
+        <div className="actions"><button onClick={()=>void api('/animations','PUT',{role_id:role.id,clip_id:chosen.id,label,category:chosen.category,enabled}).then(refresh).catch(error=>report(error.message))}>保存</button>
+          <button className="secondary" disabled={!isTauri()} onClick={()=>void reveal(chosen.id)}>定位文件</button>
+          <button className="danger" onClick={()=>{if(window.confirm('删除当前角色的动画绑定？'))void api(`/animations/${chosen.id}?role_id=${role.id}`,'DELETE').then(()=>{setSelected('');refresh();}).catch(error=>report(error.message));}}>删除</button></div>
+      </div>}
+    </div>
+  </section>;
+}
+
+export function Preferences({state,report}:{state:Snapshot;report:Report}){
+  const [value,setValue]=useState(state.settings),[key,setKey]=useState('');
+  const [configured,setConfigured]=useState(state.key_configured);
+  const update=(next:Partial<Settings>)=>setValue(current=>({...current,...next}));
+  return <div className="stack">
+    <section className="panel"><h2>对话模型</h2><div className="form-grid"><label>DeepSeek 模型<input value={value.model} onChange={event=>update({model:event.target.value})}/></label>
+      <label>DeepSeek API Key<input type="password" autoComplete="off" value={key} placeholder={configured?'已配置':'输入密钥'} onChange={event=>setKey(event.target.value)}/></label></div>
+      <div className="actions"><button className="secondary" disabled={!key.trim()} onClick={()=>void api<{configured:boolean}>('/api-key','PUT',{key}).then(result=>{
+        setConfigured(result.configured);setKey('');report('API Key 已保存到系统凭据。');
+      }).catch(error=>report(error.message))}>保存 API Key</button>
+        <label className="check"><input type="checkbox" checked={value.demo} onChange={event=>update({demo:event.target.checked})}/>本地演示回复</label></div>
+    </section>
+    <section className="panel"><h2>本地语音识别</h2>
+      <div className="form-grid"><label>识别引擎<select value={value.asr_backend} onChange={event=>update({asr_backend:event.target.value})}>
+        <option value="funasr">FunASR</option><option value="whisper">faster-whisper</option></select></label>
+        {value.asr_backend==='funasr'?<LocalPathInput kind="root" label="FunASR 项目目录" value={value.asr_root} onChange={path=>update({asr_root:path})} onError={report}/>:
+          <LocalPathInput kind="root" label="faster-whisper 模型目录" value={value.whisper_path} onChange={path=>update({whisper_path:path})} onError={report}/>}</div>
+      <label>识别热词<CommaListInput value={value.asr_hotwords} onChange={asr_hotwords=>update({asr_hotwords})}/></label>
+      <div className="form-grid"><label>静默结束一句（秒）<input type="number" step={.1} min={.3} max={3} value={value.silence_seconds}
+        onChange={event=>update({silence_seconds:event.target.valueAsNumber})}/></label>
+        <label>连续对话（秒）<input type="number" min={10} max={300} value={value.continuous_seconds} onChange={event=>update({continuous_seconds:event.target.valueAsNumber})}/></label>
+        <label>识别阈值<input type="number" min={.003} max={.2} step={.002} value={value.threshold} onChange={event=>update({threshold:event.target.valueAsNumber})}/></label>
+        <label>无语音气泡时长（秒）<input type="number" min={0} value={value.bubble_seconds} onChange={event=>update({bubble_seconds:event.target.valueAsNumber})}/></label></div>
+      <button onClick={()=>void api('/settings','PUT',value).then(()=>report('设置已保存。')).catch(error=>report(error.message))}>保存设置</button>
+    </section>
+  </div>;
+}

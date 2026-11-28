@@ -1,0 +1,18 @@
+{
+  "identifier": "roles",
+  "description": "Drag the role window.",
+  "windows": [
+    "role-*"
+  ],
+  "local": true,
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*/*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "allow-toggle-desktop-icons"
+  ]
+}

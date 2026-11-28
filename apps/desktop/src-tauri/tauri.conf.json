@@ -1,0 +1,21 @@
+{
+  "bundle": {
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "active": false
+  },
+  "build": {
+    "frontendDist": "http://127.0.0.1:17431/"
+  },
+  "productName": "XiaoFeiYu Desktop",
+  "identifier": "com.kylin93cn.xfy-desktop",
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:*; frame-ancestors 'none'"
+    }
+  },
+  "version": "0.1.0"
+}

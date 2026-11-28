@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sync-role-windows"
+description = "Enables the sync_role_windows command without any pre-configured scope."
+commands.allow = ["sync_role_windows"]
+
+[[permission]]
+identifier = "deny-sync-role-windows"
+description = "Denies the sync_role_windows command without any pre-configured scope."
+commands.deny = ["sync_role_windows"]

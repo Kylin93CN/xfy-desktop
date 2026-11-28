@@ -1,0 +1,5 @@
+{
+  "6cf6857d259e39f28a28e2d18b5ce1a6ac6f389a27a44a0a52efefb9742789f9": {"engine":"breeze","root":"Breeze-TTS-2-Windows-x64","bytes":12902496666,"training":false},
+  "0ea64aad533b7182dbc556674c4874f646a0606a2b8d1ab8ee35029cab6f6cd5": {"engine":"sovits","root":"GPT-SoVITS-V2-Windows-x64","bytes":8742270398,"training":false},
+  "a81735ee33b5f367904539548786efd6e0bf4f3bc9f115f1e7d537e2368a2f47": {"engine":"sovits","root":"GPT-SoVITS-V2-Windows-x64","bytes":9098717814,"training":true}
+}

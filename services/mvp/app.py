@@ -1,0 +1,401 @@
+import asyncio
+from contextlib import asynccontextmanager
+import os
+from pathlib import Path
+import secrets
+from typing import Literal
+
+from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+import numpy as np
+from pydantic import Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from services.agent.animations import MAX_UPLOAD
+from services.agent.providers.base import credential_get, credential_set
+from services.agent.memory.service import TYPES
+from .memory_graph import memory_graph
+from .models import Role, Settings, StrictModel
+from .runtime import Runtime
+from .voice_jobs import MAX_RECORDING
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class Text(StrictModel):
+    role_id: str = 'default'
+    text: str = Field(min_length=1,max_length=800)
+    engine: Literal['auto','windows','edge','breeze','gpt_sovits','remote_gpt_sovits'] | None = None
+
+
+class Duet(StrictModel):
+    role_ids: list[str] = Field(min_length=2,max_length=2)
+    topic: str = Field(min_length=1,max_length=800)
+    rounds: int = Field(default=1,ge=1,le=6)
+    gap: float = Field(default=1,ge=0,le=10)
+
+
+class Ack(StrictModel):
+    id: str
+    run_id: str
+    failed: bool = False
+
+
+class LocalPath(StrictModel):
+    path: str = Field(min_length=1,max_length=4096)
+
+
+class LocalClip(LocalPath):
+    role_id: str = 'default'
+
+
+class AnimationInput(StrictModel):
+    role_id: str
+    clip_id: str
+    label: str = Field(min_length=1,max_length=100)
+    category: str = Field(default='ungrouped',max_length=100)
+    enabled: bool = True
+
+
+class MemoryEdit(StrictModel):
+    type: str = 'fact'
+    text: str = Field(min_length=1,max_length=1000)
+
+
+class Enabled(StrictModel):
+    enabled: bool
+
+
+class Power(StrictModel):
+    locked: bool
+
+
+class ApiKey(StrictModel):
+    key: str = Field(max_length=4096)
+
+
+class RoleName(StrictModel):
+    name: str = Field(min_length=1,max_length=80)
+
+
+def create_app(root=ROOT, data=None):
+    root = Path(root).resolve()
+    data = Path(data or root/'data').resolve()
+    runtime = Runtime(root,data)
+    token = secrets.token_urlsafe(32)
+    cookie = 'xfy_desktop_session'
+
+    @asynccontextmanager
+    async def lifespan(app):
+        app.state.loop=asyncio.get_running_loop()
+        yield
+        await runtime.close()
+
+    app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.runtime=runtime
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=['127.0.0.1','localhost','testserver'])
+
+    def valid_origin(headers):
+        origin=headers.get('origin')
+        return headers.get('sec-fetch-site')!='cross-site' and (not origin or origin==f"http://{headers.get('host')}")
+
+    def authorized(headers,cookies):
+        return valid_origin(headers) and secrets.compare_digest(cookies.get(cookie,''),token)
+
+    @app.middleware('http')
+    async def privacy(request, call_next):
+        if request.url.path.startswith('/v1/') and request.url.path!='/v1/session' and not authorized(request.headers,request.cookies):
+            return JSONResponse({'message':'本机会话未认证。'},401)
+        response=await call_next(request)
+        if request.url.path.startswith('/v1/'):
+            response.headers['Cache-Control']='no-store'
+        response.headers['X-Content-Type-Options']='nosniff'
+        response.headers['X-Frame-Options']='DENY'
+        return response
+
+    @app.exception_handler(ValueError)
+    async def bad_input(_, error):
+        return JSONResponse({'message':str(error)},400)
+
+    @app.get('/health')
+    async def health():
+        return {'service':'xfy-desktop','pid':os.getpid(),'ready':True}
+
+    @app.get('/v1/session')
+    async def session(request:Request):
+        if request.headers.get('x-pet-client')!='desktop' or not valid_origin(request.headers):
+            return JSONResponse({'message':'请从本机桌宠连接。'},403)
+        response=JSONResponse({'ok':True})
+        response.set_cookie(cookie,token,httponly=True,samesite='strict',path='/v1')
+        return response
+
+    @app.get('/v1/state')
+    async def state(role_id:str=''):
+        return runtime.snapshot(role_id)
+
+    @app.websocket('/v1/events')
+    async def events(socket:WebSocket, role_id:str=''):
+        if not authorized(socket.headers,socket.cookies):
+            await socket.close(code=1008)
+            return
+        await socket.accept()
+        queue=asyncio.Queue(maxsize=64)
+        runtime.clients.add(queue)
+
+        async def send_updates():
+            await socket.send_json({'type':'state','payload':runtime.snapshot(role_id)})
+            while True:
+                kind,payload=await queue.get()
+                if role_id:
+                    if kind=='state':
+                        try:
+                            payload=runtime.snapshot(role_id)
+                        except ValueError:
+                            break
+                    elif kind not in {'frame','animations','run'} or (
+                            kind!='run' and payload.get('role_id')!=role_id):
+                        continue
+                await socket.send_json({'type':kind,'payload':payload})
+
+        async def wait_disconnect():
+            while True:
+                await socket.receive_text()
+
+        tasks=[asyncio.create_task(send_updates()),asyncio.create_task(wait_disconnect())]
+        try:
+            await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            runtime.clients.discard(queue)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks,return_exceptions=True)
+
+    @app.put('/v1/roles')
+    async def save(role:Role):
+        return await runtime.save_role(role)
+
+    @app.post('/v1/roles')
+    async def create_role(body:RoleName):
+        from uuid import uuid4
+        role=Role(id=uuid4().hex)
+        role.persona.identity['name']=body.name.strip()
+        role=Role.model_validate(role.model_dump())
+        return await runtime.save_role(role)
+
+    @app.delete('/v1/roles/{identifier}')
+    async def delete_role(identifier:str):
+        await runtime.delete_role(identifier)
+        return {'ok':True}
+
+    @app.put('/v1/settings')
+    async def settings(body:Settings):
+        await runtime.configure(body)
+        return runtime.snapshot()
+
+    @app.put('/v1/api-key')
+    async def save_key(body:ApiKey):
+        value=body.key.strip()
+        credential_set('deepseek.api_key',value)
+        if (credential_get('deepseek.api_key') or '')!=value:
+            raise ValueError('无法保存到 Windows 凭据管理器。')
+        await runtime.emit('state',runtime.snapshot())
+        return {'configured':bool(runtime.provider.key())}
+
+    @app.post('/v1/chat')
+    async def chat(body:Text):
+        if not body.text.strip():
+            raise ValueError('请输入消息。')
+        return await runtime.chat(body.role_id,body.text.strip())
+
+    @app.get('/v1/history/{role_id}')
+    async def history(role_id:str):
+        runtime.role(role_id)
+        return runtime.history(role_id)
+
+    @app.post('/v1/duet')
+    async def duet(body:Duet):
+        return await runtime.duet(body.role_ids,body.topic,body.rounds,body.gap)
+
+    @app.post('/v1/stop')
+    async def stop():
+        await runtime.stop()
+        return {'ok':True}
+
+    @app.get('/v1/audio/{identifier}')
+    async def audio(identifier:str):
+        playback=runtime.playback
+        if not playback or playback[0]!=identifier:
+            return Response(status_code=404)
+        return Response(playback[2].audio,media_type=playback[2].mime_type)
+
+    @app.post('/v1/audio/ack')
+    async def acknowledge(body:Ack):
+        playback=runtime.playback
+        if playback and playback[:2]==(body.id,body.run_id):
+            playback[3].set()
+            if body.failed:
+                await runtime.notice('播放未开始，请检查音频输出。')
+        return {'ok':True}
+
+    @app.post('/v1/asr/prepare')
+    async def prepare_asr():
+        await asyncio.to_thread(runtime.asr.prepare)
+        return {'ok':True}
+
+    @app.post('/v1/asr/stop')
+    async def stop_asr():
+        await runtime.end_listening()
+        await asyncio.to_thread(runtime.asr.close)
+        return {'ok':True}
+
+    @app.post('/v1/asr')
+    async def recognize(request:Request):
+        body=await request.body()
+        if not 6400<=len(body)<=16_000*4*16 or len(body)%4:
+            raise ValueError('识别音频长度无效。')
+        array=np.frombuffer(body,dtype='<f4')
+        if not np.isfinite(array).all() or np.max(np.abs(array))>1:
+            raise ValueError('识别音频格式无效。')
+        return await runtime.recognize(array)
+
+    @app.post('/v1/session-power')
+    async def power(body:Power):
+        await runtime.set_paused(body.locked)
+        return {'ok':True}
+
+    @app.post('/v1/shutdown')
+    async def shutdown():
+        hook=getattr(app.state,'shutdown',None)
+        if hook is not None:
+            asyncio.get_running_loop().call_later(.1,hook)
+        return {'ok':True}
+
+    @app.get('/v1/memory-graph')
+    async def graph():
+        return memory_graph(runtime)
+
+    @app.put('/v1/memory/automatic')
+    async def automatic(body:Enabled):
+        runtime.db.set('auto_memory',body.enabled)
+        await runtime.emit('state',runtime.snapshot())
+        return {'enabled':body.enabled}
+
+    @app.put('/v1/memory/{identifier}')
+    async def edit_memory(identifier:str, body:MemoryEdit):
+        if body.type not in TYPES or not runtime.memory.edit('primary',identifier,body.type,body.text):
+            raise ValueError('记忆不存在或类型无效。')
+        await runtime.emit('memory.updated',{'role_id':'default'})
+        return {'ok':True}
+
+    @app.delete('/v1/memory/{identifier}')
+    async def delete_memory(identifier:str):
+        with runtime.db.conn:
+            cursor=runtime.db.conn.execute('DELETE FROM memory_records WHERE id=? AND person_id=?',(identifier,'primary'))
+            if cursor.rowcount:
+                runtime.db.conn.execute('DELETE FROM memory_fts WHERE id=?',(identifier,))
+        await runtime.emit('memory.updated',{'role_id':'default'})
+        return {'ok':True}
+
+    @app.get('/v1/animations')
+    async def animations(role_id:str='default'):
+        return runtime.role_animations(role_id)
+
+    @app.get('/v1/animations/directory')
+    async def directory(role_id:str='default',clip_id:str=''):
+        role=runtime.role(role_id)
+        if clip_id:
+            if clip_id not in role.animation_ids:
+                raise ValueError('动画不存在或不属于当前角色。')
+            source=runtime.animations.source(clip_id)
+            return {'directory':str(source.parent),'filename':source.name}
+        target=runtime.animations.uploads.resolve()
+        target.mkdir(parents=True,exist_ok=True)
+        return {'directory':str(target)}
+
+    @app.post('/v1/animations/import')
+    async def upload_clip(file:UploadFile=File(...),role_id:str=Form('default'),label:str=Form('')):
+        return await runtime.import_animation(role_id,await file.read(MAX_UPLOAD+1),file.filename or '',label)
+
+    @app.post('/v1/animations/import-local')
+    async def import_clip(body:LocalClip):
+        path=Path(body.path)
+        if not path.is_absolute() or path.drive.startswith('\\\\') or path.suffix.lower() not in {'.webm','.mp4'}:
+            raise ValueError('请选择本机的 WebM 或 MP4 动画。')
+        try:
+            with path.open('rb') as source:
+                payload=source.read(MAX_UPLOAD+1)
+        except OSError as error:
+            raise ValueError('无法读取选中的动画文件。') from error
+        return await runtime.import_animation(body.role_id,payload,path.name,'')
+
+    @app.put('/v1/animations')
+    async def edit_clip(body:AnimationInput):
+        if not body.label.strip():
+            raise ValueError('请输入动画名称。')
+        await runtime.change_animation(body.role_id,body.clip_id,body.model_dump(exclude={'role_id','clip_id'}))
+        return runtime.role_animations(body.role_id)
+
+    @app.delete('/v1/animations/{clip_id:path}')
+    async def delete_clip(clip_id:str,role_id:str='default'):
+        await runtime.change_animation(role_id,clip_id)
+        return runtime.role_animations(role_id)
+
+    @app.get('/pet-assets/dsh/{filename:path}')
+    async def dsh_animation_file(filename:str):
+        try:
+            path=runtime.animations.dsh_source(filename)
+        except ValueError:
+            return Response(status_code=404)
+        return FileResponse(path,media_type='video/webm')
+
+    @app.get('/pet-assets/{filename}')
+    async def animation_file(filename:str):
+        if Path(filename).name!=filename or Path(filename).suffix.lower() not in ('.mp4','.webm'):
+            return Response(status_code=404)
+        path=(runtime.animations.uploads/filename).resolve()
+        if not path.is_relative_to(runtime.animations.uploads.resolve()) or not path.is_file():
+            return Response(status_code=404)
+        return FileResponse(path)
+
+    @app.get('/v1/tts/status')
+    async def tts_status():
+        return runtime.voice_jobs.status()
+
+    @app.post('/v1/tts/import')
+    async def tts_import(body:LocalPath):
+        return runtime.voice_jobs.import_zip(body.path)
+
+    @app.post('/v1/tts/cancel')
+    async def tts_cancel():
+        await runtime.voice_jobs.cancel()
+        return {'ok':True}
+
+    @app.post('/v1/tts/preview')
+    async def tts_preview(body:Text):
+        if not body.text.strip():
+            raise ValueError('请输入试听台词。')
+        result=await runtime.speech(runtime.role(body.role_id),body.text.strip(),body.engine)
+        return Response(result.audio,media_type=result.mime_type)
+
+    @app.post('/v1/tts/train')
+    async def tts_train(file:UploadFile=File(...),transcript:str=Form(...),name:str=Form('我的音色')):
+        transcript=transcript.strip()
+        name=name.strip()
+        if not 1<=len(transcript)<=500 or not 1<=len(name)<=60:
+            raise ValueError('请填写音色名称和对应的逐字稿。')
+        payload=await file.read(MAX_RECORDING+1)
+        if not payload or len(payload)>MAX_RECORDING:
+            raise ValueError('录音大小无效。')
+        return runtime.voice_jobs.train(payload,transcript,name)
+
+    @app.get('/v1/tts/voices/{identifier}/preview')
+    async def trained_preview(identifier:str):
+        if identifier not in {voice['id'] for voice in runtime.portable.custom_voices()}:
+            return Response(status_code=404)
+        return FileResponse(runtime.portable.voice_path(identifier)/'preview.wav',media_type='audio/wav')
+
+    if (root/'apps/desktop/dist').is_dir():
+        app.mount('/',StaticFiles(directory=root/'apps/desktop/dist',html=True),name='desktop')
+    return app

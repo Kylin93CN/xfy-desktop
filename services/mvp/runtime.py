@@ -1,0 +1,403 @@
+import asyncio
+import logging
+import os
+from pathlib import Path
+import time
+from uuid import uuid4
+
+from services.agent.animations import AnimationLibrary
+from services.agent.memory.service import Memory, SECRET
+from services.agent.providers.base import ProviderError, credential_get
+from services.agent.providers.deepseek import DeepSeekProvider
+from services.agent.storage.db import Database, uid, now
+from services.agent.voice.asr import ASRManager
+from services.agent.voice.remote_sovits import RemoteGPTSoVITS
+from services.agent.voice.tts import WindowsTTS
+
+from .adapters import EdgeTTS, LocalSpeechASR
+from .breeze_tts import BreezeTTS
+from .bundles import PortableVoices
+from .dialogue import Dialogue
+from .models import Role, Settings, keyword, strip_wake
+from .voice_jobs import VoiceJobs
+
+
+LOG = logging.getLogger(__name__)
+DSH_DEFAULTS = {
+    'idle':'idle/待机呼吸休闲', 'listening':'turn/东张西望', 'thinking':'random/工作状态-思考冒泡',
+    'speaking':'random/碎碎念-对屏碎碎念', 'happy':'click/点击回应-开心跃动', 'picked':'drag/被鼠标拖拽悬空反馈',
+}
+
+
+class Provider(DeepSeekProvider):
+    def key(self):
+        return credential_get('deepseek.api_key') or os.environ.get('DEEPSEEK_API_KEY') or ''
+
+
+class Runtime(Dialogue):
+    def __init__(self, root, data):
+        self.root, self.data = root, data
+        self.db = Database(data/'desktop.db')
+        self.animations = AnimationLibrary(root, data, self.db)
+        self.memory = Memory(self.db)
+        self.memory_recall = None
+        self.provider = Provider(self.db)
+        self.portable = PortableVoices(data)
+        self.voice_jobs = VoiceJobs(self)
+        self.asr = ASRManager(self.db, root)
+        self.asr.local = LocalSpeechASR(root)
+        self.clients = set()
+        self.paused = False
+        self.run_id = None
+        self.task = None
+        self.playback = None
+        self.frames = {}
+        self.asr_history = []
+        self.notices = []
+        self.active_role = None
+        self.active_until = 0
+        self.listen_expiry = None
+        if not self.db.get('roles'):
+            self.db.set('roles', [Role(id='default', wake_words=['小肥鱼','小鱼']).model_dump()])
+        self.install_default_animations()
+        self.apply_settings(self.settings())
+
+    def install_default_animations(self):
+        if self.db.get('dsh_default_animations'):
+            return
+        clips=self.animations.dsh_clips()
+        identifiers={item['id'] for item in clips}
+        if not set(DSH_DEFAULTS.values())<=identifiers:
+            return
+        roles=self.roles()
+        main=next(item for item in roles if item.id=='default')
+        main.animation_ids=list(dict.fromkeys([*main.animation_ids,*(item['id'] for item in clips)]))
+        main.animations={**DSH_DEFAULTS,**main.animations}
+        self.db.set('roles',[item.model_dump() for item in roles])
+        self.db.set('dsh_default_animations',True)
+
+    def settings(self):
+        return Settings.model_validate(self.db.get('settings', {'demo':True}))
+
+    def apply_settings(self, settings):
+        self.db.set('settings', settings.model_dump())
+        self.db.set('deepseek_model', settings.model)
+        self.db.set('voice_config', {'asr_backend':settings.asr_backend,'local_asr_root':settings.asr_root or str(self.root),
+            'asr_model':settings.whisper_path,'local_asr_port':17434,'asr_hotwords':settings.asr_hotwords,
+            'wake_words':[word for role in self.roles() for word in role.wake_words]})
+
+    async def configure(self, settings):
+        previous = self.db.get('voice_config', {})
+        if (settings.asr_backend, settings.asr_root or str(self.root), settings.whisper_path) != (
+                previous.get('asr_backend'), previous.get('local_asr_root'), previous.get('asr_model')):
+            await asyncio.to_thread(self.asr.close)
+        self.apply_settings(settings)
+        await self.emit('state', self.snapshot())
+
+    def roles(self):
+        return [Role.model_validate(role) for role in self.db.get('roles', [])]
+
+    def role(self, identifier):
+        result = next((role for role in self.roles() if role.id==identifier), None)
+        if result is None:
+            raise ValueError('角色不存在。')
+        return result
+
+    def set_roles(self, values):
+        self.db.set('roles',[role.model_dump() for role in values])
+        self.apply_settings(self.settings())
+
+    def role_animations(self, identifier):
+        role = self.role(identifier)
+        value = self.animations.snapshot()
+        value['manifest']['clips'] = [clip for clip in value['manifest']['clips'] if clip['id'] in role.animation_ids and not clip.get('deleted')]
+        return value
+
+    async def save_role(self, role):
+        values = self.roles()
+        current = next((item for item in values if item.id==role.id),None)
+        if not current and len(values)>=8:
+            raise ValueError('桌面最多同时配置 8 个角色。')
+        other_words = {keyword(word) for item in values if item.id!=role.id for word in item.wake_words}
+        words = [keyword(word) for word in role.wake_words]
+        if any(not word or word in other_words for word in words) or len(set(words))!=len(words):
+            raise ValueError('各角色的唤醒词需要唯一且包含文字。')
+        allowed = set(current.animation_ids if current else [])
+        if set(role.animation_ids)!=allowed:
+            raise ValueError('请在动画资源页导入或删除素材。')
+        enabled = {clip['id'] for clip in self.animations.snapshot()['manifest']['clips'] if clip['enabled']}
+        bindings = set(role.animations.values()) | {item.animation for item in role.idle_animations}
+        if not bindings <= allowed & enabled:
+            raise ValueError('角色只能使用自己已启用的动画。')
+        if role.voice.custom_id and role.voice.custom_id not in {value['id'] for value in self.portable.custom_voices()}:
+            raise ValueError('自定义音色不可用。')
+        await self.stop()
+        self.set_roles([role if item.id==role.id else item for item in values] if current else [*values,role])
+        await self.emit('state',self.snapshot())
+        return role
+
+    async def delete_role(self, identifier):
+        if identifier=='default':
+            raise ValueError('主角色小肥鱼需要保留。')
+        self.role(identifier)
+        await self.stop()
+        self.set_roles([role for role in self.roles() if role.id!=identifier])
+        if self.active_role==identifier:
+            await self.end_listening()
+        await self.emit('state',self.snapshot())
+
+    async def import_animation(self, identifier, raw, name, label=''):
+        self.role(identifier)
+        clip = await asyncio.to_thread(self.animations.import_clip, raw, name, label, 'ungrouped')
+        values = self.roles()
+        role = next((value for value in values if value.id==identifier),None)
+        if role is None:
+            self.animations.uploads.joinpath(Path(clip['file']).name).unlink(missing_ok=True)
+            raise ValueError('角色已删除。')
+        self.animations.register_import(clip)
+        role.animation_ids.append(clip['id'])
+        if not role.animations.get('idle'):
+            role.animations['idle'] = clip['id']
+        self.set_roles(values)
+        await self.emit('animations', {'role_id':identifier})
+        await self.emit('state', self.snapshot())
+        return clip
+
+    async def change_animation(self, identifier, clip_id, changes=None):
+        role = self.role(identifier)
+        if clip_id not in role.animation_ids:
+            raise ValueError('该动画不属于当前角色。')
+        if changes is None:
+            role.animation_ids.remove(clip_id)
+            self.animations.update_clip(clip_id, {'enabled':False,'deleted':True})
+        else:
+            self.animations.update_clip(clip_id, changes)
+        if changes is None or changes.get('enabled') is False:
+            role.animations={phase:value for phase,value in role.animations.items() if value!=clip_id}
+            role.idle_animations=[item for item in role.idle_animations if item.animation!=clip_id]
+            self.set_roles([role if item.id==identifier else item for item in self.roles()])
+        await self.emit('animations', {'role_id':identifier})
+        await self.emit('state',self.snapshot())
+
+    def snapshot(self, role_id=None):
+        common = {'roles':[item.model_dump() for item in self.roles()], 'paused':self.paused,
+                  'frames':self.frames, 'run_id':self.run_id}
+        if role_id:
+            role = self.role(role_id)
+            return {'roles':[{'id':role.id,'name':role.persona.identity['name'],'visible':role.visible,
+                              'animations':role.animations,'idle_animations':[item.model_dump() for item in role.idle_animations],
+                              'animation_scale':role.animation_scale,'audio':role.audio}],
+                    'paused':self.paused,'frames':{role_id:self.frames.get(role_id)},'run_id':self.run_id}
+        return {**common,'settings':self.settings().model_dump(),'asr_history':self.asr_history,
+                'notices':self.notices,'key_configured':bool(self.provider.key()),'auto_memory':self.db.get('auto_memory',True)}
+
+    async def emit(self, kind, payload):
+        for queue in tuple(self.clients):
+            if queue.full():
+                queue.get_nowait()
+            queue.put_nowait((kind,payload))
+
+    async def notice(self, message):
+        event={'text':message,'time':now()}
+        self.notices=[event,*self.notices[:19]]
+        await self.emit('notice',event)
+
+    async def frame(self, role_id, phase, text=''):
+        content = {'role_id':role_id,'phase':phase,'text':text,'run_id':self.run_id}
+        self.frames={**self.frames,role_id:content}
+        await self.emit('frame',content)
+
+    async def speech(self, role, text, override=None):
+        voice = role.voice
+        provider = override or voice.provider
+        if provider=='auto':
+            available=self.portable.installed()
+            provider = 'breeze' if 'breeze' in available else 'gpt_sovits' if 'sovits' in available else 'windows'
+        if provider=='windows':
+            return await WindowsTTS().synthesize(text,voice.options())
+        if provider=='edge':
+            return await EdgeTTS().synthesize(text,voice.options())
+        if self.voice_jobs.running and self.voice_jobs.current.get('kind')=='train':
+            raise ValueError('训练正在使用本机语音引擎，请稍后试听。')
+        async with self.portable.lock:
+            if provider=='remote_gpt_sovits':
+                remote = RemoteGPTSoVITS(self.db,self.portable.client)
+                return await remote.synthesize(text,await remote.inspect(voice.options()))
+            if provider=='breeze' and 'breeze' not in self.portable.installed():
+                service = BreezeTTS(self.portable.client)
+                return await service.synthesize(text,await service.cache_options(voice.options()))
+            if provider not in {'breeze','gpt_sovits'}:
+                raise ValueError('所选语音引擎无效。')
+            sampling = {key:getattr(voice,key) for key in ('temperature','top_p','top_k')}
+            return await self.portable.synthesis('sovits' if provider=='gpt_sovits' else 'breeze', text,
+                voice.custom_id or None, sampling, speed=voice.speed, instruction=voice.breeze.instruction)
+
+    async def speak(self, identifier, text):
+        role = self.role(identifier)
+        audio = None
+        if role.voice.enabled:
+            try:
+                audio = await self.speech(role,text[:800])
+            except Exception as error:
+                await self.notice(str(error) if isinstance(error,ValueError) else '语音合成失败，请检查音色和运行环境。')
+        await self.frame(identifier,'speaking',text)
+        if audio and audio.audio:
+            identifier_audio=uuid4().hex
+            ack=asyncio.Event()
+            self.playback=(identifier_audio,self.run_id,audio,ack)
+            await self.emit('audio',{'id':identifier_audio,'role_id':identifier,'run_id':self.run_id})
+            try:
+                ms=audio.metadata().get('duration_ms',120_000)
+                await asyncio.wait_for(ack.wait(), min(180, ms/1000+8))
+            except TimeoutError:
+                await self.notice('语音播放未返回完成状态。')
+            finally:
+                self.playback=None
+            await asyncio.sleep(1)
+        else:
+            await asyncio.sleep(self.settings().bubble_seconds)
+        await self.frame(identifier,'idle')
+
+    async def stop(self):
+        task=self.task
+        if task and not task.done():
+            task.cancel()
+            await asyncio.gather(task,return_exceptions=True)
+
+    async def start(self, operation):
+        if self.paused:
+            raise ValueError('桌宠当前处于暂停状态。')
+        await self.stop()
+        run=uid()
+        self.run_id=run
+        await self.emit('run', {'id':run})
+
+        async def execute():
+            try:
+                await operation()
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                if not isinstance(error, (ValueError, ProviderError)):
+                    LOG.exception('Dialogue failed')
+                await self.notice(str(error) if isinstance(error,(ValueError,ProviderError)) else '对话失败，请检查模型和服务状态。')
+            finally:
+                self.run_id=None
+                self.playback=None
+                self.frames={}
+                await self.emit('run',{'id':None})
+                if self.active_role and not self.paused:
+                    self.refresh_listening()
+        self.task=asyncio.create_task(execute())
+        return {'run_id':run}
+
+    async def chat(self, identifier, text):
+        self.role(identifier)
+        if SECRET.search(text):
+            raise ValueError('消息可能包含凭据。请在设置中填写 API Key。')
+
+        async def operation():
+            source = self.append(identifier,'user',text)
+            await self.frame(identifier,'thinking')
+            recalled=[]
+            answer = await self.generate(identifier,text,recalled_ids=recalled)
+            self.append(identifier,'assistant',answer)
+            if identifier=='default':
+                self.memory.extract('primary',text,'desktop',source_ref=source)
+                if not self.settings().demo:
+                    self.memory_recall={'ids':recalled,'time':now(),'run_id':self.run_id}
+                await self.emit('memory.updated',{'role_id':identifier})
+            await self.emit('message',{'role_id':identifier,'text':answer})
+            await self.speak(identifier,answer)
+        return await self.start(operation)
+
+    async def duet(self, roles, topic, rounds, gap):
+        if len(set(roles))!=2 or SECRET.search(topic):
+            raise ValueError('请选择两个不同的角色和普通对话话题。')
+        for identifier in roles:
+            if not self.role(identifier).visible:
+                raise ValueError('请先显示对话角色。')
+
+        async def operation():
+            exchange=[]
+            await self.emit('duet',{'turns':[]})
+            for index in range(rounds*2):
+                identifier=roles[index%2]
+                role=self.role(identifier)
+                await self.frame(identifier,'thinking')
+                answer=await self.generate(identifier,topic,exchange)
+                exchange.append({'role':role.persona.identity['name'],'content':answer})
+                await self.emit('duet',{'turns':list(exchange)})
+                await self.speak(identifier,answer)
+                if index<rounds*2-1:
+                    await asyncio.sleep(gap)
+        return await self.start(operation)
+
+    def refresh_listening(self):
+        if self.listen_expiry:
+            self.listen_expiry.cancel()
+        seconds=self.settings().continuous_seconds
+        self.active_until=time.monotonic()+seconds
+
+        def expire():
+            if self.run_id:
+                self.refresh_listening()
+            else:
+                asyncio.create_task(self.end_listening())
+
+        self.listen_expiry=asyncio.get_running_loop().call_later(seconds,expire)
+
+    async def end_listening(self):
+        if self.listen_expiry:
+            self.listen_expiry.cancel()
+            self.listen_expiry=None
+        old,self.active_role=self.active_role,None
+        if old and self.frames.get(old,{}).get('phase')=='listening':
+            await self.frame(old,'idle')
+
+    async def recognize(self,samples):
+        if self.paused or self.run_id or self.voice_jobs.running:
+            return {'text':''}
+        result=await asyncio.to_thread(self.asr.transcribe,samples)
+        text=result['text'].strip()
+        if not text or self.run_id or self.paused:
+            return {'text':''}
+        if SECRET.search(text):
+            return {'text':''}
+        self.asr_history=[{'id':uid(),'text':text,'time':now()},*self.asr_history[:9]]
+        await self.emit('asr', self.asr_history)
+        matches=sorted(((len(keyword(word)),role.id,word) for role in self.roles() if role.visible
+                       for word in role.wake_words if keyword(word) in keyword(text)), reverse=True)
+        if matches:
+            _,self.active_role,word=matches[0]
+            previous = [item for item in self.frames.values() if item['phase']=='listening' and item['role_id']!=self.active_role]
+            for item in previous:
+                await self.frame(item['role_id'],'idle')
+            text=strip_wake(text,word)
+        elif time.monotonic()>self.active_until:
+            await self.end_listening()
+        if self.active_role:
+            self.refresh_listening()
+            if text:
+                await self.chat(self.active_role,text)
+            else:
+                await self.frame(self.active_role,'listening')
+        return {'text':text,'listening':bool(self.active_role)}
+
+    async def set_paused(self, value):
+        self.paused=value
+        if value:
+            await self.stop()
+            await self.end_listening()
+            await asyncio.to_thread(self.asr.close)
+        await self.emit('state',self.snapshot())
+
+    async def close(self):
+        await self.stop()
+        await self.end_listening()
+        await self.voice_jobs.cancel()
+        if self.voice_jobs.task:
+            await asyncio.gather(self.voice_jobs.task,return_exceptions=True)
+        await self.portable.close()
+        await asyncio.to_thread(self.asr.close)
+        self.db.close()

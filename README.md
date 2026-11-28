@@ -1,0 +1,47 @@
+# 小肥鱼桌面伙伴
+
+在 Windows 桌面同时显示多个角色。每个角色设置自己的动画、人设、唤醒词和声音。语音唤醒后可以连续对话，也可以让两个角色轮流对谈。小肥鱼在本机保存长期记忆，控制台可搜索、编辑、删除记忆，并在记忆星云查看来源和最近召回的内容。
+
+## 首次运行
+
+需要 Windows 10/11 x64、WebView2 Runtime、Python 3.11、Node.js 22 或更新版本，以及 Rust MSVC 工具链和 Visual Studio C++ 构建工具。
+
+1. 在项目根目录运行 `setup.cmd` 安装桌面依赖并构建。
+2. 双击 `start.cmd`。本机控制台默认使用 `http://127.0.0.1:17431/`。
+3. 控制台默认可用离线演示。要启用 DeepSeek，在「设置与日志」填写 API Key，保存后关闭「离线演示」。密钥保存在 Windows 凭据管理器，也可由外部设置 `DEEPSEEK_API_KEY`。
+4. 要启用语音唤醒，运行 `powershell -NoProfile -File scripts/setup-local-asr.ps1` 准备本机 CPU FunASR。已有 FunASR 安装可在「设置与日志」选择包含 `.runtime/asr` 和 `models/funasr` 的目录。也可自行在后端 Python 环境安装 `faster-whisper`，并选择已有 Whisper 模型目录。
+
+首次使用麦克风时，在小肥鱼窗口内选择「允许」或「暂不开启」。右键桌宠或按 `Win+Alt+D` 可以切换 Windows 桌面图标的显示。
+
+关闭桌宠控制台即可退出，也可以执行 `service-stop.cmd`。使用已有 Python 运行环境时，可在启动前设置 `PET_PYTHON` 为解释器绝对路径。可选的 `PORT` 环境变量用于更改本机端口。健康检查为 `/health`，`service` 字段为 `xfy-desktop`。`service-start.cmd` 直接运行已构建的桌宠。后端日志位于 `.runtime/backend.log`，角色、动画、记忆和音色建议一同备份 `data/`。
+
+## 常规动画
+
+每个角色可以单独绑定待机、聆听、思考和说话等动画，也可以给多段待机动画设置权重。在「动画资源」拖入 WebM 或 MP4 即可预览。已有 dsh-pet 动画包可运行 `python scripts/import-dsh-assets.py "已有动画包目录"` 导入，目录应包含 `videos/`。也可指向[固定版本的 dsh-pet-indesktop 源码](https://github.com/MerZlin/dsh-pet-indesktop/tree/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e)。重启后小肥鱼会使用默认映射，并保留已有角色配置。素材在 `data/dsh-pet/`，按上游署名和个人非商业使用说明管理。见[素材署名](apps/desktop/public/pet-assets/upstream-shenshen/ATTRIBUTION.md)。
+
+## 离线语音包
+
+在「语音与模型」点击「导入 ZIP」，选择从网盘下载的完整原始文件。应用校验 ZIP 的 SHA-256，然后在 `data/tts/` 自动解压并显示进度。导入后可以选择引擎并试听。可莉是两个官方配套离线包的默认音色。角色选择「自动」时，优先使用已安装的 Breeze，其次为本机 GPT-SoVITS，最后为 Windows 系统音色。
+
+| 语音包 | 用途 |
+| --- | --- |
+| `Breeze-TTS-2-Windows-x64.zip` | Breeze 试听、合成和生成训练语料。需要支持 BF16 的 NVIDIA CUDA 显卡。 |
+| `GPT-SoVITS-V2-Windows-x64-Training.zip` | GPT-SoVITS 试听、合成和本地 CUDA 训练。 |
+| `GPT-SoVITS-V2-Windows-x64.zip` | 兼容早先的推理包，可用于试听和合成。 |
+
+ZIP 体积约 9–13 GB。请给压缩包、解压和模型训练留出足够的磁盘空间。仓库含支持的包指纹，语音权重和运行环境由 ZIP 提供。Breeze 模型及其生成语料训练的音色适用其非商业许可，详细条款见随包说明。训练时使用有权使用的录音。
+
+### 一键训练
+
+同时导入 Breeze 和训练版 GPT-SoVITS 后，打开「一键训练 GPT-SoVITS」。录制或上传一段 3–10 秒、无背景音的单人录音，填写对应逐字稿，点击「开始训练」。应用在本机合成训练素材，训练 GPT-SoVITS 的 `.ckpt` 和 `.pth`，并生成试听。训练完成后可试听并应用到当前角色，同一角色可随时切回随包音色。
+
+迁移已有推理 ZIP 时，可用 `python tools/training_bundle.py --help` 查看如何在本机重建含训练组件的配套包。发布自建 ZIP 时需要在应用目录 `services/mvp/voice_catalog.json` 登记校验值和文件信息。
+
+## 开发检查
+
+- `npm test` 验证前端逻辑。
+- `npm run build` 进行 TypeScript 检查并构建界面。
+- `cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml` 验证桌宠窗口及 Windows 操作。
+- `python -m unittest discover -s tests` 验证本机 API 和 ZIP 路径校验。
+
+项目源码采用 [MIT 许可](LICENSE)。运行数据、API 凭据、音色录音、模型权重和 ZIP 均保存在本机并排除在 Git 之外。

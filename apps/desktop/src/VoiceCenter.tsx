@@ -1,0 +1,152 @@
+import {useEffect,useRef,useState} from "react";
+import {invoke,isTauri} from "@tauri-apps/api/core";
+import {FileArchive,Mic,Play,Square} from "lucide-react";
+import {api} from "./api";
+import type {Role,VoiceStatus} from "./types";
+
+const engineNames={breeze:"Breeze TTS 2",sovits:"GPT-SoVITS V2"};
+const initial:VoiceStatus={engines:{},voices:[],job:null,running:null};
+
+export default function VoiceCenter({role,onRecording,onApply,report,requestMicrophone}:{role:Role;onRecording:(recording:boolean)=>void;requestMicrophone:()=>Promise<boolean>;
+  onApply:(voice:string)=>Promise<void>;report:(message:string)=>void}) {
+  const [status,setStatus]=useState(initial),[working,setWorking]=useState(false),[previewing,setPreviewing]=useState(false);
+  const [preview,setPreview]=useState(""),[engine,setEngine]=useState(""),[line,setLine]=useState("你好，我是陪在你身边的小肥鱼。");
+  const [file,setFile]=useState<File|null>(null),[name,setName]=useState(""),[transcript,setTranscript]=useState(""),[recording,setRecording]=useState(false);
+  const recorder=useRef<MediaRecorder|null>(null),track=useRef<MediaStream|null>(null),recordTimer=useRef<number|undefined>(undefined);
+  const recordingRequest=useRef(0);
+  const player=useRef<HTMLAudioElement>(null),objectUrl=useRef("");
+  const available=status.job?.state!=="running";
+  const trainReady=Boolean(status.engines.breeze&&status.engines.sovits?.training);
+  const latest=status.job?.kind==="train"&&status.job.state==="done"?status.job.result?.id:undefined;
+  const refresh=()=>api<VoiceStatus>('/tts/status').then(setStatus);
+
+  useEffect(()=>{
+    let active=true;
+    async function poll(){try{const value=await api<VoiceStatus>('/tts/status'); if(active)setStatus(value);}catch{}}
+    void poll();const timer=window.setInterval(poll,1000);
+    return ()=>{active=false;window.clearInterval(timer);};
+  },[]);
+  useEffect(()=>()=>{
+    recordingRequest.current++;
+    window.clearTimeout(recordTimer.current);track.current?.getTracks().forEach(item=>item.stop());
+    if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);
+    onRecording(false);
+  },[onRecording]);
+  useEffect(()=>{if(preview)void player.current?.play().catch(()=>{});},[preview]);
+
+  async function importPackage(){
+    setWorking(true);
+    try{
+      if(!isTauri())throw new Error('请在桌面窗口选择已下载的 ZIP。');
+      const path=await invoke<string|null>('pick_local_path',{kind:'zip'});
+      if(!path)return;
+      const job=await api<NonNullable<VoiceStatus['job']>>('/tts/import','POST',{path});
+      setStatus(value=>({...value,job}));
+    }catch(error){report((error as Error).message);}finally{setWorking(false);}
+  }
+
+  async function listen(){
+    setPreviewing(true);
+    try{
+      const result=await fetch('/v1/tts/preview',{method:'POST',headers:{'Content-Type':'application/json','X-Pet-Client':'desktop'},
+        body:JSON.stringify({role_id:role.id,engine:engine||null,text:line})});
+      if(!result.ok){const issue=await result.json();throw new Error(issue.message||'试听未完成。');}
+      if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);
+      objectUrl.current=URL.createObjectURL(await result.blob());setPreview(objectUrl.current);
+      await refresh();
+    }catch(error){report((error as Error).message);}finally{setPreviewing(false);}
+  }
+
+  function listenTrained(id:string){
+    const source=`/v1/tts/voices/${id}/preview`;
+    if(preview===source&&player.current){
+      player.current.currentTime=0;
+      void player.current.play().catch(error=>report(error.message));
+    }else setPreview(source);
+  }
+
+  async function record(){
+    if(recorder.current?.state==="recording"){recorder.current.stop();return;}
+    if(recording)return;
+    const request=++recordingRequest.current;
+    setRecording(true);
+    if(!await requestMicrophone()||request!==recordingRequest.current){
+      if(request===recordingRequest.current)setRecording(false);
+      return;
+    }
+    onRecording(true);
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:false}});
+      if(request!==recordingRequest.current){stream.getTracks().forEach(item=>item.stop());return;}
+      track.current=stream;
+      const mimeType=MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus':undefined;
+      const capture=new MediaRecorder(stream,mimeType?{mimeType}:undefined);
+      recorder.current=capture;
+      const parts:Blob[]=[];
+      capture.ondataavailable=event=>{if(event.data.size)parts.push(event.data);};
+      capture.onstop=()=>{
+        window.clearTimeout(recordTimer.current);stream.getTracks().forEach(item=>item.stop());
+        if(request!==recordingRequest.current)return;
+        track.current=null;recorder.current=null;setRecording(false);onRecording(false);
+        if(parts.length)setFile(new File(parts,capture.mimeType.includes('mp4')?'录音.m4a':'录音.webm',{type:capture.mimeType}));
+      };
+      capture.start();setRecording(true);
+      recordTimer.current=window.setTimeout(()=>{if(capture.state==='recording')capture.stop();},9700);
+    }catch(error){
+      if(request!==recordingRequest.current)return;
+      track.current?.getTracks().forEach(item=>item.stop());track.current=null;recorder.current=null;
+      setRecording(false);onRecording(false);report((error as Error).message);
+    }
+  }
+
+  async function train(){
+    if(!file)return;
+    setWorking(true);
+    try{
+      const body=new FormData();body.set('file',file);body.set('transcript',transcript);body.set('name',name.trim()||'我的音色');
+      const job=await api<NonNullable<VoiceStatus['job']>>('/tts/train','POST',body);
+      setStatus(value=>({...value,job}));
+    }catch(error){report((error as Error).message);}finally{setWorking(false);}
+  }
+
+  return <div className="stack">
+    <section className="panel">
+      <div className="section-head"><h2>离线语音包</h2><button disabled={!available||working} onClick={()=>void importPackage()}><FileArchive size={17}/>导入 ZIP</button></div>
+      <p className="muted">从网盘下载后，选择原始 ZIP。软件会校验并自动解压，安装后可直接试听。</p>
+      <div className="engines">{Object.entries(engineNames).map(([id,label])=><article className="engine" key={id}>
+        <strong>{label}</strong><span>{status.engines[id]?`已安装 · ${status.engines[id].voice}${id==='sovits'&&status.engines[id].training?' · 含训练组件':''}`:"未安装"}</span>
+      </article>)}</div>
+      {status.job&&<div className="job" role="status"><strong>{status.job.kind==='train'?'音色训练':'语音包导入'} · {status.job.phase}</strong>
+        <progress max={100} value={status.job.progress} aria-label="语音任务进度"/>
+        {status.job.message&&<p className="problem">{status.job.message}</p>}
+        {status.job.state==='running'&&<button className="secondary" onClick={()=>void api('/tts/cancel','POST').catch(error=>report(error.message))}>取消任务</button>}
+      </div>}
+    </section>
+    <section className="panel">
+      <div className="section-head"><h2>试听</h2><span className="muted">{role.persona.identity.name}</span></div>
+      <div className="form-grid"><label>合成引擎<select value={engine} onChange={event=>setEngine(event.target.value)}>
+        <option value="">使用角色配置</option><option value="auto">自动选择离线引擎</option><option value="windows">Windows 系统音色</option><option value="breeze">Breeze TTS 2</option><option value="gpt_sovits">GPT-SoVITS V2</option>
+      </select></label><label>试听台词<input maxLength={800} value={line} onChange={event=>setLine(event.target.value)}/></label></div>
+      <div className="actions"><button disabled={!available||previewing||!line.trim()} onClick={()=>void listen()}><Play size={15}/>{previewing?'正在生成':'试听角色音色'}</button></div>
+      {preview&&<audio ref={player} controls src={preview} aria-label="试听播放"/>}
+    </section>
+    <section className="panel">
+      <div className="section-head"><h2>一键训练 GPT-SoVITS</h2></div>
+      <p className="muted">准备 3–10 秒的单人录音和对应逐字稿。Breeze 在本机生成素材，再训练 GPT-SoVITS。生成的音色遵循 Breeze 非商业许可。</p>
+      {!trainReady&&<p className="muted">训练需要导入 Breeze TTS 2 和含训练组件的 GPT-SoVITS ZIP。</p>}
+      <div className="form-grid"><label>音色名称<input value={name} maxLength={60} placeholder="我的音色" onChange={event=>setName(event.target.value)}/></label>
+        <label>已有录音<input type="file" aria-label="已有录音" accept="audio/*,.wav,.webm,.m4a,.mp3,.flac" disabled={recording||!available}
+          onChange={event=>setFile(event.target.files?.[0]??null)}/></label></div>
+      <div className="actions"><button className="secondary" disabled={!available} onClick={()=>void record()}>{recording?<Square size={16}/>:<Mic size={16}/>} {recording?'停止录音':'录制参考音频'}</button>
+        <span className="muted">{recording?'录音中，约 10 秒自动停止':file?.name}</span></div>
+      <label>对应逐字稿<textarea maxLength={500} rows={3} value={transcript} onChange={event=>setTranscript(event.target.value)}/></label>
+      <div className="actions"><button disabled={!trainReady||!available||working||recording||!file||!transcript.trim()}
+        onClick={()=>void train()}>开始训练</button></div>
+      {latest&&<div className="trained"><audio controls src={`/v1/tts/voices/${latest}/preview`} aria-label="训练结果试听"/>
+        <button className="secondary" onClick={()=>void onApply(latest).catch(error=>report(error.message))}>应用到当前角色</button></div>}
+      {status.voices.length>0&&<ul className="trained-list">{status.voices.map(voice=><li key={voice.id}><span>{voice.name}</span>
+        <button className="secondary" onClick={()=>listenTrained(voice.id)}>试听</button>
+        <button className="secondary" onClick={()=>void onApply(voice.id).catch(error=>report(error.message))}>应用</button></li>)}</ul>}
+    </section>
+  </div>;
+}

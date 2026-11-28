@@ -1,0 +1,21 @@
+{
+  "permissions": [
+    "core:default",
+    "allow-sync-role-windows",
+    "allow-pick-local-path",
+    "allow-open-animation-directory",
+    "allow-toggle-desktop-icons",
+    "allow-set-mic-permission"
+  ],
+  "description": "Permissions for the local desktop console.",
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*/*"
+    ]
+  },
+  "local": true,
+  "windows": [
+    "main"
+  ],
+  "identifier": "desktop"
+}

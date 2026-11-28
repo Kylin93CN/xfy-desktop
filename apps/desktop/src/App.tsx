@@ -1,0 +1,191 @@
+import {useCallback,useEffect,useRef,useState} from "react";
+import {Bot,ChevronRight,Fish,Film,Mic,MicOff,Orbit,MessagesSquare,Radio,Settings2,Square,Volume2,X} from "lucide-react";
+import {invoke,isTauri} from "@tauri-apps/api/core";
+import {listen} from "@tauri-apps/api/event";
+import {api} from "./api";
+import {useDesktopConnection} from "./desktopConnection";
+import MemoryGraphPanel from "./MemoryGraphPanel";
+import Microphone from "./Microphone";
+import {MicrophoneDialog,useMicrophoneAccess} from "./microphoneAccess";
+import {Animations,Preferences,Roles,useClips} from "./Panels";
+import {phases,type Role,type Snapshot} from "./types";
+import VoiceCenter from "./VoiceCenter";
+
+const sections=[
+  {id:"roles",title:"角色与桌面",description:"管理桌面伙伴、人设和动画状态。",Icon:Bot},
+  {id:"animations",title:"动画资源",description:"导入角色的动画，预览并管理文件。",Icon:Film},
+  {id:"chat",title:"对话",description:"与一个角色交谈，或给两个角色安排同一个话题。",Icon:MessagesSquare},
+  {id:"memory",title:"记忆图谱",description:"查看小肥鱼在本机积累的记忆和最近召回的内容。",Icon:Orbit},
+  {id:"voice",title:"语音与模型",description:"导入离线语音包、试听音色和训练新音色。",Icon:Volume2},
+  {id:"settings",title:"设置与日志",description:"配置聊天模型、语音识别和常用词。",Icon:Settings2},
+] as const;
+type Section=typeof sections[number]["id"];
+type Notice={text:string;error:boolean};
+type AudioEvent={id:string;run_id:string};
+type Turn={role:string;content:string};
+
+function Conversation({role,state,revision,duet,report}:{role:Role;state:Snapshot;revision:number;duet:Turn[];report:(message:string,error?:boolean)=>void}) {
+  const [input,setInput]=useState("");
+  const [history,setHistory]=useState<{role:string;content:string}[]>([]);
+  const [other,setOther]=useState("");
+  const [topic,setTopic]=useState("");
+  const [rounds,setRounds]=useState(2);
+  const [gap,setGap]=useState(1);
+  const thread=useRef<HTMLDivElement>(null);
+  const peers=state.roles.filter(item=>item.id!==role.id);
+  const peer=peers.find(item=>item.id===other)??peers[0];
+  const busy=Boolean(state.run_id)||state.paused;
+  useEffect(()=>{
+    let active=true;
+    void api<typeof history>(`/history/${encodeURIComponent(role.id)}`).then(rows=>{if(active)setHistory(rows);}).catch(error=>report(error.message));
+    return ()=>{active=false;};
+  },[role.id,revision,state.run_id,report]);
+  useEffect(()=>{if(thread.current)thread.current.scrollTop=thread.current.scrollHeight;},[history]);
+  return <div className="two-column">
+    <section className="card"><h2>和 {role.persona.identity.name} 聊天</h2>
+      <div className="conversation" ref={thread} aria-live="polite">
+        {history.length===0&&<p className="muted">还没有消息。可以输入文字，也可以用唤醒词开始语音对话。</p>}
+        {history.map((item,index)=><article key={index} data-speaker={item.role}>
+          <strong>{item.role==='user'?"你":role.persona.identity.name}</strong><p>{item.content}</p></article>)}
+      </div>
+      <form className="message-form" onSubmit={event=>{event.preventDefault();if(!input.trim()||busy)return;
+        void api('/chat','POST',{role_id:role.id,text:input.trim()}).then(()=>setInput("")).catch(error=>report(error.message));}}>
+        <input aria-label="消息" placeholder="输入一句话" value={input} maxLength={800} onChange={event=>setInput(event.target.value)}/>
+        <button className="primary" disabled={!input.trim()||busy}>发送</button>
+      </form>
+    </section>
+    <section className="card stack"><h2>双角色对话</h2>
+      {peer?<form className="stack" onSubmit={event=>{event.preventDefault();if(!topic.trim()||busy)return;
+        void api('/duet','POST',{role_ids:[role.id,peer.id],topic:topic.trim(),rounds,gap}).catch(error=>report(error.message));}}>
+        <label>第二位角色<select value={peer.id} onChange={event=>setOther(event.target.value)}>
+          {peers.map(item=><option key={item.id} value={item.id}>{item.persona.identity.name}</option>)}
+        </select></label>
+        <label>对话主题<textarea value={topic} onChange={event=>setTopic(event.target.value)} maxLength={800} rows={3}/></label>
+        <div className="form-grid"><label>轮数<input type="number" min={1} max={6} required value={rounds} onChange={event=>setRounds(Number(event.target.value))}/></label>
+          <label>轮流说话的间隔（秒）<input type="number" min={0} max={10} step={.1} required value={gap} onChange={event=>setGap(Number(event.target.value))}/></label></div>
+        <button className="primary" disabled={!topic.trim()||busy}>开始双角色对话</button>
+      </form>:<p className="muted">创建第二个角色后即可开始。</p>}
+      {duet.length>0&&<div className="conversation duet-log" aria-label="双角色对白" aria-live="polite">
+        {duet.map((turn,index)=><article key={index}><strong>{turn.role}</strong><p>{turn.content}</p></article>)}
+      </div>}
+    </section>
+  </div>;
+}
+
+export default function App() {
+  const [section,setSection]=useState<Section>("roles");
+  const [state,setState]=useState<Snapshot>();
+  const [connected,setConnected]=useState(false);
+  const [selected,setSelected]=useState("default");
+  const [clipRevision,refreshClips]=useState(0);
+  const [memoryRevision,refreshMemory]=useState(0);
+  const [chatRevision,refreshChat]=useState(0);
+  const [duet,setDuet]=useState<Turn[]>([]);
+  const [mic,setMic]=useState(()=>localStorage.getItem('xfy-microphone')!=='off');
+  const [recording,setRecording]=useState(false);
+  const [notice,setNotice]=useState<Notice|null>(null);
+  const audio=useRef<HTMLAudioElement|null>(null);
+  const report=useCallback((text:string,error=true)=>setNotice({text,error}),[]);
+  const microphone=useMicrophoneAccess(report);
+  const firstMic=useRef(false);
+  useEffect(()=>{
+    if(!microphone.ready||!connected||firstMic.current)return;
+    firstMic.current=true;
+    if(mic&&!microphone.allowed)void microphone.request().then(setMic);
+  },[microphone,connected,mic]);
+  useEffect(()=>{
+    if(!isTauri())return;
+    let disposed=false,off:(()=>void)|undefined;
+    void listen<string>('desktop-icons-error',event=>report(event.payload)).then(unlisten=>{if(disposed)unlisten();else off=unlisten;});
+    return ()=>{disposed=true;off?.();};
+  },[report]);
+  const stopSound=useCallback(()=>{if(audio.current){audio.current.pause();audio.current=null;}},[]);
+  const play=useCallback((event:AudioEvent)=>{
+    stopSound();
+    const player=new Audio(`/v1/audio/${encodeURIComponent(event.id)}`);
+    audio.current=player;
+    const finish=(failed:boolean)=>{
+      if(audio.current!==player)return;
+      audio.current=null;
+      void api('/audio/ack','POST',{...event,failed}).catch(()=>{});
+    };
+    player.onended=()=>finish(false);
+    player.onerror=()=>finish(true);
+    void player.play().catch(()=>finish(true));
+  },[stopSound]);
+  useDesktopConnection(({type,payload})=>{
+    if(type==='state'){setState(payload);return;}
+    if(type==='frame')setState(value=>value&&({...value,frames:{...value.frames,[payload.role_id]:payload}}));
+    if(type==='run'){stopSound();setState(value=>value&&({...value,run_id:payload.id,frames:payload.id?value.frames:{}}));}
+    if(type==='audio')play(payload);
+    if(type==='asr')setState(value=>value&&({...value,asr_history:payload}));
+    if(type==='notice'){
+      setState(value=>value&&({...value,notices:[payload,...value.notices].slice(0,20)}));
+      report(payload.text);
+    }
+    if(type==='animations')refreshClips(value=>value+1);
+    if(type==='memory.updated')refreshMemory(value=>value+1);
+    if(type==='message')refreshChat(value=>value+1);
+    if(type==='duet')setDuet(payload.turns);
+  },value=>{setConnected(value);if(!value)stopSound();});
+  useEffect(()=>stopSound,[stopSound]);
+  useEffect(()=>{localStorage.setItem('xfy-microphone',mic?'on':'off');},[mic]);
+  useEffect(()=>{
+    if(!state||!isTauri())return;
+    const roles=state.roles.filter(item=>item.visible).map(item=>({id:item.id,name:item.persona.identity.name,animation_scale:item.animation_scale}));
+    void invoke('sync_role_windows',{roles,hidden:state.paused}).catch(error=>report(String(error)));
+  },[state?.roles,state?.paused,report]);
+  const role=state?.roles.find(item=>item.id===selected)??state?.roles[0];
+  const clips=useClips(role?.id??"",clipRevision,report);
+  const page=sections.find(item=>item.id===section)!;
+  return <div className="mvp-shell">
+    <header className="top-bar">
+      <div className="brand"><span><img src="/app-icon.png" width={34} height={34} alt=""/></span><div><strong>小肥鱼</strong><small>桌面伙伴</small></div></div>
+      <div className="toolbar">
+        <span className="connection" data-ready={connected}><i/>{connected?"本机已连接":"正在连接"}</span>
+        {state&&<Microphone enabled={connected&&mic&&microphone.allowed&&!state.paused&&!recording} busy={Boolean(state.run_id)} settings={state.settings} report={report}/>}
+        <button aria-pressed={mic&&microphone.allowed} onClick={()=>{
+          if(mic&&microphone.allowed){void api('/asr/stop','POST').catch(()=>{});setMic(false);}
+          else void microphone.request().then(setMic);
+        }}>
+          {mic&&microphone.allowed?<Mic size={16}/>:<MicOff size={16}/>}麦克风{mic&&microphone.allowed?"开启":"关闭"}
+        </button>
+        {state?.run_id&&<button onClick={()=>void api('/stop','POST').catch(error=>report(error.message))}><Square size={15}/>停止对话</button>}
+      </div>
+    </header>
+    <div className="workspace">
+      <aside className="sidebar">
+        <nav aria-label="功能">{sections.map(({id,title,Icon})=><button key={id} aria-current={section===id?'page':undefined} onClick={()=>{setSection(id);setNotice(null);}}>
+          <Icon size={18}/><span>{title}</span>{section===id&&<ChevronRight className="nav-arrow" size={15}/>}</button>)}</nav>
+        <div className="role-picker"><h2>桌面角色</h2>
+          {state?.roles.map(item=><button key={item.id} aria-pressed={item.id===role?.id} onClick={()=>setSelected(item.id)}>
+            <span className="role-avatar"><Fish size={16}/></span><span><strong>{item.persona.identity.name}</strong>
+              <small>{item.visible?(phases[state.frames[item.id]?.phase]??"显示中"):"已隐藏"}</small></span>
+          </button>)}
+        </div>
+      </aside>
+      <main className="mvp-main">
+        <div className="page-heading"><h1>{page.title}</h1><p>{page.description}</p></div>
+        {notice&&<aside className="notice" role={notice.error?'alert':'status'} data-error={notice.error}><span>{notice.text}</span>
+          <button aria-label="关闭提示" onClick={()=>setNotice(null)}><X size={16}/></button></aside>}
+        {!state||!role?<section className="card empty"><Radio size={20}/>正在连接本机服务…</section>:<>
+          {section==='roles'&&<Roles key={role.id} role={role} clips={clips} report={report} onSelect={setSelected}/>}
+          {section==='animations'&&<Animations key={role.id} role={role} clips={clips} report={report} refresh={()=>refreshClips(value=>value+1)}/>}
+          {section==='chat'&&<Conversation key={role.id} role={role} state={state} revision={chatRevision} duet={duet} report={report}/>}
+          {section==='memory'&&<><label className="switch memory-toggle"><input type="checkbox" checked={state.auto_memory} onChange={event=>
+            void api('/memory/automatic','PUT',{enabled:event.target.checked}).catch(error=>report(error.message))}/>自动提取长期记忆</label><MemoryGraphPanel revision={memoryRevision}/></>}
+          {section==='voice'&&<VoiceCenter role={role} requestMicrophone={microphone.request} onRecording={setRecording} report={report} onApply={async id=>{
+            await api('/roles','PUT',{...role,voice:{...role.voice,provider:'gpt_sovits',custom_id:id}});
+            report('已将训练音色应用到当前角色。',false);
+          }}/>}
+          {section==='settings'&&<><Preferences state={state} report={report}/><div className="two-column logs">
+            {[{title:"最近识别（最多 10 条）",notes:state.asr_history},{title:"运行日志",notes:state.notices}].map(group=><section key={group.title} className="card"><h2>{group.title}</h2>
+              {group.notes.length?<ol>{group.notes.map((entry,index)=><li key={`${entry.time}-${index}`}><time>{new Date(entry.time).toLocaleTimeString()}</time>{entry.text}</li>)}</ol>:<p className="muted">暂无记录</p>}
+            </section>)}
+          </div></>}
+        </>}
+      </main>
+    </div>
+    <MicrophoneDialog open={microphone.asking} answer={microphone.answer}/>
+  </div>;
+}

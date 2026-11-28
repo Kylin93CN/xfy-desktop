@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-animation-directory"
+description = "Enables the open_animation_directory command without any pre-configured scope."
+commands.allow = ["open_animation_directory"]
+
+[[permission]]
+identifier = "deny-open-animation-directory"
+description = "Denies the open_animation_directory command without any pre-configured scope."
+commands.deny = ["open_animation_directory"]
