@@ -210,6 +210,8 @@ export function Animations({role,clips,categories,report,refresh}:{role:Role;cli
 
 export function Preferences({state,report,openVoice}:{state:Snapshot;report:Report;openVoice:()=>void}){
   const [value,setValue]=useState(state.settings),[key,setKey]=useState('');
+  const resetDialog=useRef<HTMLDialogElement>(null);
+  const [resetting,setResetting]=useState(false),[resetError,setResetError]=useState('');
   const [configured,setConfigured]=useState(state.key_configured);
   const [balance,setBalance]=useState<DeepSeekBalance>();
   const [balanceError,setBalanceError]=useState('');
@@ -228,6 +230,16 @@ export function Preferences({state,report,openVoice}:{state:Snapshot;report:Repo
   const updateAppearance=(patch:Partial<Appearance>)=>update({appearance:{...appearance,...patch}});
   const invalidSchedule=appearance.mode==='schedule'&&(!appearance.dark_from||!appearance.dark_until||appearance.dark_from===appearance.dark_until);
   const modes=[{mode:'light',label:'浅色',Icon:Sun},{mode:'dark',label:'深色',Icon:Moon},{mode:'schedule',label:'按时间切换',Icon:Clock3}] as const;
+  async function restoreDefaults(){
+    setResetError('');setResetting(true);
+    try{
+      const result=await api<Snapshot>('/settings/reset','POST');
+      setValue(result.settings);setKey('');setConfigured(result.key_configured);
+      resetDialog.current?.close();
+      report('已恢复默认配置。',false);
+    }catch(error){setResetError((error as Error).message);}
+    finally{setResetting(false);}
+  }
   return <div className="stack">
     <section className="panel"><div className="section-head"><div><h2>外观</h2><p className="muted">设置控制台、桌宠气泡和右键菜单的配色。</p></div>
       <button className="primary" disabled={invalidSchedule} onClick={()=>void api('/settings','PUT',{...state.settings,appearance})
@@ -265,8 +277,24 @@ export function Preferences({state,report,openVoice}:{state:Snapshot;report:Repo
         <label>连续对话（秒）<input type="number" min={10} max={300} value={value.continuous_seconds} onChange={event=>update({continuous_seconds:event.target.valueAsNumber})}/></label>
         <label>麦克风收音阈值<input type="number" min={.003} max={.2} step={.002} value={value.threshold} onChange={event=>update({threshold:event.target.valueAsNumber})}/></label>
         <label>无语音气泡时长（秒）<input type="number" min={0} value={value.bubble_seconds} onChange={event=>update({bubble_seconds:event.target.valueAsNumber})}/></label></div>
-      <button onClick={()=>void api('/settings','PUT',{...value,appearance:state.settings.appearance}).then(()=>report('设置已保存。',false)).catch(error=>report(error.message))}>保存设置</button>
+      <div className="actions">
+        <button onClick={()=>void api('/settings','PUT',{...value,appearance:state.settings.appearance}).then(()=>report('设置已保存。',false)).catch(error=>report(error.message))}>保存设置</button>
+        <button className="danger" type="button" onClick={()=>{setResetError('');resetDialog.current?.showModal();}}>恢复默认配置</button>
+      </div>
     </section>
+    <dialog ref={resetDialog} className="permission-dialog" aria-labelledby="reset-title" aria-describedby="reset-description"
+      onCancel={event=>{if(resetting)event.preventDefault();}}>
+      <div className="stack">
+        <h2 id="reset-title">恢复默认配置？</h2>
+        <p id="reset-description" className="muted">外观、对话模型和语音参数会恢复默认。当前选择的 ASR、TTS 离线包会停用，所有角色的音色会切回 Edge TTS 晓伊。</p>
+        <p className="muted">保留角色、动画、聊天记录、记忆、API Key 和本地语音文件。已导入的语音包可在「语音与模型」重新启用。</p>
+        {resetError&&<p className="problem" role="alert">{resetError}</p>}
+        <div className="actions">
+          <button autoFocus type="button" disabled={resetting} onClick={()=>resetDialog.current?.close()}>取消</button>
+          <button className="danger" type="button" disabled={resetting} onClick={()=>void restoreDefaults()}>{resetting?'正在恢复…':'确认恢复默认'}</button>
+        </div>
+      </div>
+    </dialog>
   </div>;
 }
 

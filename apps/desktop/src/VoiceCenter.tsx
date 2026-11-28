@@ -1,11 +1,11 @@
 import {useEffect,useRef,useState} from "react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
-import {FileArchive,Mic,Play,Square} from "lucide-react";
+import {Download,FileArchive,Mic,Play,Square} from "lucide-react";
 import {api} from "./api";
 import {edgeVoices,voiceEngines,type Role,type VoiceEngine,type VoiceStatus} from "./types";
 
 const engineNames={breeze:"Breeze TTS 2",sovits:"GPT-SoVITS V2"};
-const initial:VoiceStatus={engines:{},voices:[],job:null,running:null,asr_installed:false};
+const initial:VoiceStatus={engines:{},voices:[],job:null,running:null,asr_installed:false,packages:[]};
 const engineState={stopped:'已关闭',starting:'正在启动',running:'运行中',stopping:'正在关闭'};
 
 export default function VoiceCenter({role,onRecording,onApply,report,requestMicrophone}:{role:Role;onRecording:(recording:boolean)=>void;requestMicrophone:()=>Promise<boolean>;
@@ -14,11 +14,14 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
   const [preview,setPreview]=useState(""),[engine,setEngine]=useState<VoiceEngine>(role.voice.provider),[line,setLine]=useState("你好，我是陪在你身边的小肥鱼。");
   const [edgeName,setEdgeName]=useState(role.voice.edge_name);
   const [pendingService,setPendingService]=useState<{id:string;enabled:boolean}|null>(null);
+  const [activating,setActivating]=useState('');
   const [file,setFile]=useState<File|null>(null),[name,setName]=useState(""),[transcript,setTranscript]=useState(""),[recording,setRecording]=useState(false);
   const recorder=useRef<MediaRecorder|null>(null),track=useRef<MediaStream|null>(null),recordTimer=useRef<number|undefined>(undefined);
   const recordingRequest=useRef(0);
   const player=useRef<HTMLAudioElement>(null),objectUrl=useRef("");
   const available=status.job?.state!=="running";
+  const packages=status.packages??[];
+  const hasDownloads=packages.some(item=>item.quark_url);
   const trainReady=Boolean(status.engines.breeze&&status.engines.sovits?.training);
   const latest=status.job?.kind==="train"&&status.job.state==="done"?status.job.result?.id:undefined;
   const refresh=()=>api<VoiceStatus>('/tts/status').then(setStatus);
@@ -65,6 +68,29 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
     try{setStatus(await api<VoiceStatus>(`/tts/services/${id}`,'PUT',{enabled}));}
     catch(error){report((error as Error).message);}
     finally{setPendingService(null);}
+  }
+
+  async function activate(engine:string,sha256:string){
+    setActivating(sha256);
+    try{setStatus(await api<VoiceStatus>(`/tts/packages/${engine}`,'PUT',{sha256}));}
+    catch(error){report((error as Error).message);}
+    finally{setActivating('');}
+  }
+
+  function openDownload(url:string){
+    if(isTauri())void invoke('open_voice_download',{url}).catch(error=>report(String(error)));
+    else window.open(url,'_blank','noopener,noreferrer');
+  }
+
+  function packageActions(engine:string){
+    return packages.filter(item=>item.engine===engine&&(item.quark_url||(item.cached&&!item.active))).map(item=>{
+      const variant=engine==='sovits'?(item.training?'训练版':'推理版'):'';
+      return <div className="actions" key={item.sha256}>
+        {item.cached&&!item.active&&<button type="button" disabled={!available||working||previewing||!!pendingService||!!activating}
+          onClick={()=>void activate(engine,item.sha256)}>{activating===item.sha256?'正在启用…':`启用已导入${variant||'包'}`}</button>}
+        {item.quark_url&&<button type="button" onClick={()=>openDownload(item.quark_url)}><Download size={15}/>夸克下载{variant&&` · ${variant}`}</button>}
+      </div>;
+    });
   }
 
   function listenTrained(id:string){
@@ -121,23 +147,25 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
 
   return <div className="stack">
     <section className="panel">
-      <div className="section-head"><h2>本地语音服务</h2><button disabled={!available||working||!!pendingService} onClick={()=>void importPackage()}><FileArchive size={17}/>导入 ZIP</button></div>
-      <p className="muted">选择下载的 FunASR 或 TTS 原始 ZIP。软件会校验并自动解压。</p>
+      <div className="section-head"><h2>本地语音服务</h2><button disabled={!available||working||!!pendingService||!!activating} onClick={()=>void importPackage()}><FileArchive size={17}/>导入 ZIP</button></div>
+      <p className="muted">{hasDownloads?'从夸克网盘下载原始 ZIP 后导入，软件会校验并解压。':'夸克网盘下载地址待发布。已有 FunASR 或 TTS ZIP 可直接导入。'}</p>
       <div className="engines">{Object.entries(engineNames).map(([id,label])=>{
         const installed=status.engines[id];
         const phase=pendingService?.id===id?(pendingService.enabled?'starting':'stopping'):installed?.state;
         return <article className="engine" key={id} aria-label={label}>
-          <div className="section-head"><strong>{label}</strong><span className="service-state" data-running={phase==='running'}>{phase?engineState[phase]:'未安装'}</span></div>
+          <div className="section-head"><strong>{label}</strong><span className="service-state" data-running={phase==='running'}>{phase?engineState[phase]:packages.some(item=>item.engine===id&&item.cached)?'已导入 · 待启用':'未安装'}</span></div>
           {installed&&<><span className="muted">{installed.voice}{id==='sovits'&&installed.training?' · 含训练组件':''}</span>
             <div className="actions"><button onClick={()=>void control(id,installed.state!=='running')}
-              disabled={!available||working||previewing||!!pendingService||phase==='starting'||phase==='stopping'}>
+              disabled={!available||working||previewing||!!pendingService||!!activating||phase==='starting'||phase==='stopping'}>
               {phase==='running'?'关闭':'启动'} {label}
             </button></div></>}
+          {packageActions(id)}
         </article>;
       })}
         <article className="engine" aria-label="FunASR">
-          <div className="section-head"><strong>FunASR</strong><span className="service-state">{status.asr_installed?'已安装':'未安装'}</span></div>
+          <div className="section-head"><strong>FunASR</strong><span className="service-state">{status.asr_installed?'可用':packages.some(item=>item.engine==='funasr'&&item.cached)?'已导入 · 待启用':'未安装'}</span></div>
           <span className="muted">中文语音识别 · CPU 离线</span>
+          {packageActions('funasr')}
         </article>
       </div>
       {status.job&&<div className="job" role="status"><strong>{status.job.kind==='train'?'音色训练':'语音包导入'} · {status.job.phase}</strong>
@@ -154,7 +182,7 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
         {Object.entries(edgeVoices).map(([value,label])=><option key={value} value={value}>{label}</option>)}
       </select></label>}</div>
       <label>试听台词<input maxLength={800} value={line} onChange={event=>setLine(event.target.value)}/></label>
-      <div className="actions"><button disabled={!available||previewing||!!pendingService||!line.trim()} onClick={()=>void listen()}><Play size={15}/>{previewing?'正在生成':'试听音色'}</button></div>
+      <div className="actions"><button disabled={!available||previewing||!!pendingService||!!activating||!line.trim()} onClick={()=>void listen()}><Play size={15}/>{previewing?'正在生成':'试听音色'}</button></div>
       {preview&&<audio ref={player} controls src={preview} aria-label="试听播放"/>}
     </section>
     <section className="panel">
@@ -167,7 +195,7 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
       <div className="actions"><button className="secondary" disabled={!available} onClick={()=>void record()}>{recording?<Square size={16}/>:<Mic size={16}/>} {recording?'停止录音':'录制参考音频'}</button>
         <span className="muted">{recording?'录音中，约 10 秒自动停止':file?.name}</span></div>
       <label>对应逐字稿<textarea maxLength={500} rows={3} value={transcript} onChange={event=>setTranscript(event.target.value)}/></label>
-      <div className="actions"><button disabled={!trainReady||!available||working||!!pendingService||recording||!file||!transcript.trim()}
+      <div className="actions"><button disabled={!trainReady||!available||working||!!pendingService||!!activating||recording||!file||!transcript.trim()}
         onClick={()=>void train()}>开始训练</button></div>
       {latest&&<div className="trained"><audio controls src={`/v1/tts/voices/${latest}/preview`} aria-label="训练结果试听"/>
         <button className="secondary" onClick={()=>void onApply(latest).catch(error=>report(error.message))}>应用到当前角色</button></div>}

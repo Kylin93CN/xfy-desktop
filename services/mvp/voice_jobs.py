@@ -1,5 +1,6 @@
 import asyncio
 from array import array
+from contextlib import asynccontextmanager
 import io
 import json
 import logging
@@ -16,7 +17,7 @@ import wave
 import av
 import numpy as np
 
-from .bundles import CancelledImport, activate_bundle, child_environment, install_archive, wav_pcm, write_json
+from .bundles import CancelledImport, activate_bundle, child_environment, install_archive, package_options, wav_pcm, write_json
 
 
 LOG = logging.getLogger(__name__)
@@ -73,6 +74,7 @@ class VoiceJobs:
         self.task = None
         self.cancelled = threading.Event()
         self.worker = None
+        self.changing_packages = False
 
     @property
     def running(self):
@@ -82,10 +84,36 @@ class VoiceJobs:
         self.current = {**self.current, 'phase':phase, 'progress':progress}
 
     def status(self):
-        return {**self.voices.status(), 'job':self.current,'asr_installed':self.runtime.asr.installed()}
+        return {**self.voices.status(), 'job':self.current, 'asr_installed':self.runtime.asr.installed(),
+                'packages': package_options(self.voices.data, self.runtime.asr_store)}
+
+    @asynccontextmanager
+    async def change_packages(self):
+        if self.running or self.changing_packages:
+            raise ValueError('请先等待语音任务完成，再修改语音配置。')
+        self.changing_packages = True
+        try:
+            yield
+        finally:
+            self.changing_packages = False
+
+    async def use_cached(self, engine, digest):
+        async with self.change_packages():
+            options = package_options(self.voices.data, self.runtime.asr_store)
+            if not any(item['engine'] == engine and item['sha256'] == digest and item['cached'] for item in options):
+                raise ValueError('本地语音包缺少文件，请重新导入 ZIP。')
+            if engine == 'funasr':
+                await asyncio.to_thread(self.runtime.asr.close)
+                activate_bundle(self.runtime.asr_store, engine, digest)
+                await self.runtime.emit('state', self.runtime.snapshot())
+            else:
+                async with self.voices.lock:
+                    await self.voices.stop()
+                    self.voices.activate(engine, digest)
+        return self.status()
 
     def start(self, kind, operation):
-        if self.running:
+        if self.running or self.changing_packages:
             raise ValueError('另一个语音任务正在运行。')
         self.current = {'id':uuid4().hex, 'kind':kind, 'state':'running', 'phase':'准备中', 'progress':0}
         self.cancelled.clear()

@@ -75,6 +75,10 @@ class Enabled(StrictModel):
     enabled: bool
 
 
+class CachedBundle(StrictModel):
+    sha256: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
 class Power(StrictModel):
     locked: bool
 
@@ -221,6 +225,11 @@ def create_app(root=ROOT, data=None):
         await runtime.configure(body)
         return runtime.snapshot()
 
+    @app.post('/v1/settings/reset')
+    async def reset_settings():
+        await runtime.reset_settings()
+        return runtime.snapshot()
+
     @app.put('/v1/api-key')
     async def save_key(body:ApiKey):
         value=body.key.strip()
@@ -290,6 +299,8 @@ def create_app(root=ROOT, data=None):
 
     @app.post('/v1/asr/prepare')
     async def prepare_asr():
+        if runtime.voice_jobs.changing_packages:
+            raise ValueError('语音配置正在更新，请稍后再试。')
         await asyncio.to_thread(runtime.asr.prepare)
         return {'ok':True}
 
@@ -448,16 +459,20 @@ def create_app(root=ROOT, data=None):
 
     @app.put('/v1/tts/services/{engine}')
     async def tts_service(engine:Literal['breeze','sovits'],body:Enabled):
-        if runtime.voice_jobs.running:
+        if runtime.voice_jobs.running or runtime.voice_jobs.changing_packages:
             raise ValueError('请先等待语音导入或训练完成。')
         async with runtime.portable.lock:
-            if runtime.voice_jobs.running:
+            if runtime.voice_jobs.running or runtime.voice_jobs.changing_packages:
                 raise ValueError('请先等待语音导入或训练完成。')
             if body.enabled:
                 await runtime.portable.start(engine)
             elif runtime.portable.owner and runtime.portable.owner['engine']==engine:
                 await runtime.portable.stop()
         return runtime.voice_jobs.status()
+
+    @app.put('/v1/tts/packages/{engine}')
+    async def use_cached_bundle(engine: Literal['breeze', 'sovits', 'funasr'], body: CachedBundle):
+        return await runtime.voice_jobs.use_cached(engine, body.sha256)
 
     @app.post('/v1/tts/import')
     async def tts_import(body:LocalPath):
@@ -470,6 +485,8 @@ def create_app(root=ROOT, data=None):
 
     @app.post('/v1/tts/preview')
     async def tts_preview(body:VoicePreview):
+        if runtime.voice_jobs.changing_packages:
+            raise ValueError('语音配置正在更新，请稍后再试。')
         if not body.text.strip():
             raise ValueError('请输入试听台词。')
         result=await runtime.speech(runtime.role(body.role_id),body.text.strip(),body.engine,body.edge_name)

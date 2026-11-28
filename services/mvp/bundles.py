@@ -10,6 +10,7 @@ import socket
 import stat
 import subprocess
 import tempfile
+from urllib.parse import urlsplit
 from uuid import uuid4
 import wave
 from zipfile import ZipFile
@@ -86,10 +87,44 @@ def installed_bundles(store):
     return result
 
 
+def package_options(tts_store, asr_store):
+    stores = {'breeze': tts_store, 'sovits': tts_store, 'funasr': asr_store}
+    selected = {store: read_json(store / 'active.json', {}) for store in (tts_store, asr_store)}
+    options = []
+    for digest, spec in read_json(CATALOG, {}).items():
+        engine = spec['engine']
+        store = stores[engine]
+        root = store / 'bundles' / engine / digest[:16]
+        required = ASR_FILES if engine == 'funasr' else TTS_FILES
+        cached = (root / '.verified').is_file() and all((root / name).is_file() for name in required)
+        url = spec.get('quark_url', '')
+        if not isinstance(url, str) or not url.startswith('https://pan.quark.cn/s/') or len(urlsplit(url).path) <= 3:
+            url = ''
+        options.append({'sha256': digest, 'engine': engine, 'training': spec.get('training', False),
+                        'cached': cached, 'active': cached and selected[store].get(engine) == digest,
+                        'quark_url': url})
+    return options
+
+
 def activate_bundle(store, engine, digest):
     active = read_json(store / 'active.json', {})
     active[engine] = digest
     write_json(store / 'active.json', active)
+
+
+def clear_active_bundles(*stores):
+    cleared = []
+    try:
+        for store in stores:
+            path = store / 'active.json'
+            if path.is_file():
+                value = read_json(path, {})
+                write_json(path, {})
+                cleared.append((path, value))
+    except OSError as error:
+        for path, value in reversed(cleared):
+            write_json(path, value)
+        raise ValueError('无法清除语音包配置，请检查数据目录是否可写后重试。') from error
 
 
 def install_archive(path, store, update, cancelled, catalog=None, *, asr_store=None):

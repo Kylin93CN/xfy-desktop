@@ -1,4 +1,5 @@
 import hashlib
+import json
 import tempfile
 import time
 import unittest
@@ -12,7 +13,8 @@ from httpx import Response
 import numpy as np
 
 from services.mvp.app import create_app
-from services.mvp.bundles import ASR_FILES, CancelledImport, install_archive
+from services.mvp.bundles import ASR_FILES, TTS_FILES, CancelledImport, activate_bundle, install_archive
+from services.mvp.models import Settings, Voice
 
 
 class OfflineImportTests(unittest.TestCase):
@@ -62,6 +64,62 @@ class OfflineImportTests(unittest.TestCase):
 
 
 class DesktopApiTests(unittest.TestCase):
+    def test_reset_clears_package_selection_and_resets_voice_without_removing_data(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            runtime=app.state.runtime
+            with TestClient(app) as client:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                other=client.post('/v1/roles',json={'name':'试验角色'}).json()['id']
+                roles=runtime.roles()
+                for role in roles:
+                    role.voice=Voice(provider='gpt_sovits', custom_id='a'*32, root='D:/example', speed=1.4)
+                roles[0].wake_words=['原来的唤醒词']
+                runtime.set_roles(roles)
+                runtime.apply_settings(Settings(model='configured-model',asr_hotwords=['自定义词'],threshold=.05))
+                runtime.db.set('auto_memory',False)
+                runtime.append('default','user','保留的聊天记录')
+                runtime.memory.write('primary','fact','保留的记忆')
+                original=client.get('/v1/tts/status').json()['packages']
+                selections={item['engine']:item['sha256'] for item in original}
+                stores={'funasr':runtime.asr_store,'sovits':runtime.portable.data}
+                for engine,store in stores.items():
+                    digest=selections[engine]
+                    package=store/'bundles'/engine/digest[:16]
+                    for name in ('.verified',*(ASR_FILES if engine=='funasr' else TTS_FILES)):
+                        path=package/name
+                        path.parent.mkdir(parents=True,exist_ok=True)
+                        path.write_text(digest,encoding='ascii')
+                    activate_bundle(store,engine,digest)
+                custom=runtime.portable.data/'voices'/('a'*32)/'voice.json'
+                custom.parent.mkdir(parents=True)
+                custom.write_text(json.dumps({'id':'a'*32,'name':'测试音色','state':'ready'}),encoding='utf-8')
+
+                with patch.object(runtime.voice_jobs,'task',SimpleNamespace(done=lambda:False)):
+                    self.assertEqual(client.post('/v1/settings/reset').status_code,400)
+                self.assertEqual(client.get('/v1/state').json()['settings']['model'],'configured-model')
+                response=client.post('/v1/settings/reset')
+                self.assertEqual(response.status_code,200)
+                state=response.json()
+                self.assertEqual(state['settings'],Settings().model_dump())
+                self.assertEqual({role['id'] for role in state['roles']},{'default',other})
+                self.assertTrue(all(role['voice']==Voice().model_dump() for role in state['roles']))
+                self.assertEqual(state['roles'][0]['wake_words'],['原来的唤醒词'])
+                self.assertFalse(state['auto_memory'])
+                self.assertEqual(client.get('/v1/history/default').json()[0]['content'],'保留的聊天记录')
+                self.assertEqual(client.get('/v1/memory-graph').json()['records'][0]['content'],'保留的记忆')
+
+                status=client.get('/v1/tts/status').json()
+                self.assertEqual(status['engines'],{})
+                self.assertEqual(status['voices'][0]['name'],'测试音色')
+                self.assertEqual({item['engine'] for item in status['packages'] if item['cached']},set(stores))
+                self.assertFalse(any(item['active'] for item in status['packages']))
+                for engine in stores:
+                    result=client.put('/v1/tts/packages/'+engine,json={'sha256':selections[engine]})
+                    self.assertEqual(result.status_code,200)
+                    self.assertTrue(any(item['engine']==engine and item['active'] for item in result.json()['packages']))
+                self.assertEqual(client.put('/v1/tts/packages/breeze',json={'sha256':selections['funasr']}).status_code,400)
+
     def test_chat_backup_restores_all_messages_to_the_selected_role_once(self):
         with tempfile.TemporaryDirectory() as temporary:
             app=create_app(data=temporary)

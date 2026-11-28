@@ -8,6 +8,7 @@
     "allow-pick-local-path",
     "allow-open-animation-directory",
     "allow-open-creator-profile",
+    "allow-open-voice-download",
     "allow-get-mic-permission",
     "allow-set-mic-permission"
   ],

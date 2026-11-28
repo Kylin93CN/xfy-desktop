@@ -148,12 +148,27 @@ fn open_creator_profile(url: String) -> Result<(), String> {
         || !parsed.username().is_empty() || parsed.password().is_some() || parsed.port().is_some() {
         return Err("抖音主页地址无效".into());
     }
+    open_in_browser(&parsed)
+}
+
+#[tauri::command]
+fn open_voice_download(url: String) -> Result<(), String> {
+    let parsed = tauri::Url::parse(&url).map_err(|_| "夸克网盘链接无效")?;
+    if parsed.scheme() != "https" || parsed.host_str() != Some("pan.quark.cn")
+        || !parsed.path().starts_with("/s/") || parsed.path().len() <= 3
+        || !parsed.username().is_empty() || parsed.password().is_some() || parsed.port().is_some() {
+        return Err("夸克网盘链接无效".into());
+    }
+    open_in_browser(&parsed)
+}
+
+fn open_in_browser(parsed: &tauri::Url) -> Result<(), String> {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let action: Vec<u16> = "open\0".encode_utf16().collect();
     let address: Vec<u16> = parsed.as_str().encode_utf16().chain([0]).collect();
     let result = unsafe {ShellExecuteW(std::ptr::null_mut(), action.as_ptr(), address.as_ptr(),
                   std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL)};
-    if result as isize <= 32 { return Err("无法打开抖音主页，请检查 Windows 默认浏览器设置".into()); }
+    if result as isize <= 32 { return Err("无法打开链接，请检查 Windows 默认浏览器设置".into()); }
     Ok(())
 }
 
@@ -162,7 +177,7 @@ fn main(){
         .invoke_handler(tauri::generate_handler![
             sync_role_windows, mvp_files::pick_local_path, mvp_files::open_animation_directory,
             microphone::get_mic_permission, microphone::set_mic_permission, exit_desktop, open_creator_profile,
-            pet_menu::open_pet_menu, pet_menu::current_pet_menu, pet_menu::close_pet_menu
+            pet_menu::open_pet_menu, pet_menu::current_pet_menu, pet_menu::close_pet_menu, open_voice_download
         ])
         .setup(|app|{
             let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize()?;

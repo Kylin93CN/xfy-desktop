@@ -15,9 +15,9 @@ from services.agent.voice.tts import WindowsTTS
 
 from .adapters import EdgeTTS
 from .breeze_tts import BreezeTTS
-from .bundles import PortableVoices, installed_bundles
+from .bundles import PortableVoices, clear_active_bundles, installed_bundles
 from .dialogue import Dialogue
-from .models import Role, Settings, keyword, match_wake
+from .models import Role, Settings, Voice, keyword, match_wake
 from .voice_jobs import VoiceJobs
 
 
@@ -96,6 +96,22 @@ class Runtime(Dialogue):
 
     async def configure(self, settings):
         self.apply_settings(settings)
+        await self.emit('state', self.snapshot())
+
+    async def reset_settings(self):
+        async with self.voice_jobs.change_packages():
+            await self.stop()
+            await self.end_listening()
+            async with self.portable.lock:
+                await self.portable.stop()
+                await asyncio.to_thread(self.asr.close)
+                clear_active_bundles(self.asr_store, self.portable.data)
+                roles = self.roles()
+                for role in roles:
+                    role.voice = Voice()
+                self.set_roles(roles)
+                self.apply_settings(Settings())
+                self.voice_jobs.current = None
         await self.emit('state', self.snapshot())
 
     def roles(self):
@@ -294,6 +310,8 @@ class Runtime(Dialogue):
     async def start(self, operation, *, proactive=False):
         if self.paused:
             raise ValueError('桌宠当前处于暂停状态。')
+        if self.voice_jobs.changing_packages:
+            raise ValueError('语音配置正在更新，请稍后再试。')
         await self.stop()
         run=uid()
         self.run_id=run
@@ -336,7 +354,7 @@ class Runtime(Dialogue):
         self.proactive_due={identifier:previous[identifier] if identifier in previous and previous[identifier][0]==seconds
                             else (seconds,instant+seconds) for identifier,seconds in schedule.items()}
         if (not schedule or not self.console_clients or self.paused or self.run_id or self.active_role
-                or self.recognizing or self.voice_jobs.running or instant<self.proactive_quiet_until):
+                or self.recognizing or self.voice_jobs.running or self.voice_jobs.changing_packages or instant<self.proactive_quiet_until):
             return
         ready=[(due,identifier) for identifier,(seconds,due) in self.proactive_due.items()
                if instant>=max(due,self.proactive_idle_since+seconds)]
@@ -413,15 +431,19 @@ class Runtime(Dialogue):
             await self.frame(identifier,'listening')
 
     async def recognize(self,samples):
-        if self.paused or self.run_id or self.voice_jobs.running:
+        if self.paused or self.run_id or self.voice_jobs.running or self.voice_jobs.changing_packages:
             return {'text':''}
         self.recognizing+=1
         try:
             result=await asyncio.to_thread(self.asr.transcribe_microphone,samples)
+        except ValueError:
+            if self.voice_jobs.changing_packages:
+                return {'text':''}
+            raise
         finally:
             self.recognizing-=1
         text=result['text'].strip()
-        if not text or self.run_id or self.paused:
+        if not text or self.run_id or self.paused or self.voice_jobs.changing_packages:
             return {'text':''}
         if SECRET.search(text):
             return {'text':''}
