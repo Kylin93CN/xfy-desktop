@@ -7,6 +7,7 @@
     "allow-sync-role-windows",
     "allow-pick-local-path",
     "allow-open-animation-directory",
+    "allow-open-creator-profile",
     "allow-get-mic-permission",
     "allow-set-mic-permission"
   ],

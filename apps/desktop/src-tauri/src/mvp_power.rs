@@ -62,6 +62,7 @@ fn change(app:&tauri::AppHandle,message:u32,value:usize) {
     let Ok(mut state)=manager.state.lock() else{return;};
     let old=state.paused();let paused=state.event(message,value);drop(state);
     if old==paused{return;}
+    if paused {crate::pet_menu::dismiss(app,None);}
     let _=manager.sender.send(paused);
     webviews(app,paused,true);
 }

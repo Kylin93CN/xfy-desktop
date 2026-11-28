@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod service_job;
 mod mvp_files;
 mod microphone;
+mod pet_menu;
 
 mod mvp_power;
 mod mvp_scale;
@@ -140,11 +141,28 @@ async fn exit_desktop(app:tauri::AppHandle)->Result<(),String>{
     app.get_webview_window("main").ok_or("控制台窗口不存在")?.close().map_err(|error|error.to_string())
 }
 
+#[tauri::command]
+fn open_creator_profile(url: String) -> Result<(), String> {
+    let parsed = tauri::Url::parse(&url).map_err(|_| "抖音主页地址无效")?;
+    if parsed.scheme() != "https" || parsed.host_str() != Some("www.douyin.com") || !parsed.path().starts_with("/user/")
+        || !parsed.username().is_empty() || parsed.password().is_some() || parsed.port().is_some() {
+        return Err("抖音主页地址无效".into());
+    }
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let action: Vec<u16> = "open\0".encode_utf16().collect();
+    let address: Vec<u16> = parsed.as_str().encode_utf16().chain([0]).collect();
+    let result = unsafe {ShellExecuteW(std::ptr::null_mut(), action.as_ptr(), address.as_ptr(),
+                  std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL)};
+    if result as isize <= 32 { return Err("无法打开抖音主页，请检查 Windows 默认浏览器设置".into()); }
+    Ok(())
+}
+
 fn main(){
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             sync_role_windows, mvp_files::pick_local_path, mvp_files::open_animation_directory,
-            microphone::get_mic_permission, microphone::set_mic_permission, exit_desktop
+            microphone::get_mic_permission, microphone::set_mic_permission, exit_desktop, open_creator_profile,
+            pet_menu::open_pet_menu, pet_menu::current_pet_menu, pet_menu::close_pet_menu
         ])
         .setup(|app|{
             let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize()?;
@@ -187,12 +205,14 @@ fn main(){
                 .title("小肥鱼 · 桌面伙伴")
                 .inner_size(1300.0,900.0).min_inner_size(900.0,650.0).build()?;
             microphone::install(&console,&app.state::<microphone::MicrophoneAccess>(),port)?;
+            pet_menu::install(app.handle(),port)?;
             mvp_power::install(app.handle(),root.join(".runtime/session-state.json"))?;
             std::fs::write(root.join(".runtime/desktop.json"),serde_json::json!({"pid":std::process::id(),"port":port,"backend_pid":api_pid,"console_window":console.hwnd()?.0 as isize}).to_string())?;
             Ok(())
         })
         .on_window_event(|window,event|{
             match event{
+                tauri::WindowEvent::Focused(false) if window.label()==pet_menu::LABEL=>pet_menu::dismiss(window.app_handle(),None),
                 tauri::WindowEvent::CloseRequested{api,..}=>{
                     api.prevent_close();
                     if window.label()=="main"{

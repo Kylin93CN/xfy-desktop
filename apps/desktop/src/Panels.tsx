@@ -1,5 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
+import {getVersion} from "@tauri-apps/api/app";
+import {version as packageVersion} from "../../../package.json";
 import {getCurrentWindow} from "@tauri-apps/api/window";
 import {Clock3,FolderOpen,Moon,Play,Plus,RefreshCw,Sparkles,Sun,Upload} from "lucide-react";
 import {api} from "./api";
@@ -206,6 +208,8 @@ export function Animations({role,clips,categories,report,refresh}:{role:Role;cli
 }
 
 export function Preferences({state,report,openVoice}:{state:Snapshot;report:Report;openVoice:()=>void}){
+  const [appVersion,setAppVersion]=useState(packageVersion);
+  useEffect(()=>{if(isTauri())void getVersion().then(setAppVersion).catch(()=>{});},[]);
   const [value,setValue]=useState(state.settings),[key,setKey]=useState('');
   const [configured,setConfigured]=useState(state.key_configured);
   const [balance,setBalance]=useState<DeepSeekBalance>();
@@ -264,5 +268,6 @@ export function Preferences({state,report,openVoice}:{state:Snapshot;report:Repo
         <label>无语音气泡时长（秒）<input type="number" min={0} value={value.bubble_seconds} onChange={event=>update({bubble_seconds:event.target.valueAsNumber})}/></label></div>
       <button onClick={()=>void api('/settings','PUT',{...value,appearance:state.settings.appearance}).then(()=>report('设置已保存。',false)).catch(error=>report(error.message))}>保存设置</button>
     </section>
+    <section className="panel about-panel" aria-label="关于小肥鱼"><h2>关于小肥鱼</h2><dl><dt>当前版本</dt><dd>{appVersion}</dd></dl></section>
   </div>;
 }

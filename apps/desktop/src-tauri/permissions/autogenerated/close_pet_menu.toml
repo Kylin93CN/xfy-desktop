@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-close-pet-menu"
+description = "Enables the close_pet_menu command without any pre-configured scope."
+commands.allow = ["close_pet_menu"]
+
+[[permission]]
+identifier = "deny-close-pet-menu"
+description = "Denies the close_pet_menu command without any pre-configured scope."
+commands.deny = ["close_pet_menu"]

@@ -1,0 +1,8 @@
+{
+  "identifier": "pet-context",
+  "description": "Dedicated desktop pet context menu.",
+  "windows": ["pet-context"],
+  "local": true,
+  "remote": {"urls": ["http://127.0.0.1:*/*"]},
+  "permissions": ["core:default", "allow-current-pet-menu", "allow-close-pet-menu", "allow-exit-desktop"]
+}

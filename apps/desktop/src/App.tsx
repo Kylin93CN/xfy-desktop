@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from "react";
-import {Bot,ChevronRight,Fish,Film,House,Mic,MicOff,Monitor,Orbit,MessagesSquare,Plus,Radio,Settings2,Square,Volume2,X} from "lucide-react";
+import {Bot,ChevronRight,ExternalLink,Fish,Film,House,Mic,MicOff,Monitor,Orbit,MessagesSquare,Plus,Radio,Settings2,Square,Volume2,X} from "lucide-react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
 import {getCurrentWindow} from "@tauri-apps/api/window";
@@ -27,6 +27,7 @@ type Section=typeof sections[number]["id"];
 type Notice={text:string;error:boolean};
 type AudioEvent={id:string;run_id:string};
 type Turn={role:string;content:string};
+const creatorProfile='https://www.douyin.com/user/MS4wLjABAAAAlKfSDdOeg80RktMqXcJ16EwpRk7JkC66WtI05Oa9wqudDlXTd0g8Tj8G7VAzqeiq?from_tab_name=main';
 
 function setNativeTheme(theme:Theme){
   if(isTauri())void getCurrentWindow().setTheme(theme).catch(()=>{});
@@ -207,7 +208,13 @@ export default function App() {
             <small>{item.visible?(phases[state.frames[item.id]?.phase]??"显示中"):"已隐藏"}</small></span>
         </button>)}
       </div>}
-      <div className="sidebar-foot"><Monitor size={16}/><span>Windows 桌面端</span></div>
+      <footer className="sidebar-foot">
+        <div><Monitor size={16}/><span>Windows 桌面端</span></div>
+        <a href={creatorProfile} target="_blank" rel="noopener noreferrer" onClick={event=>{
+          if(!isTauri())return;
+          event.preventDefault();void invoke('open_creator_profile',{url:creatorProfile}).catch(problem=>report(String(problem)));
+        }}><ExternalLink size={16}/><span>我的抖音主页</span></a>
+      </footer>
     </aside>
     <div className="workspace">
       <header className="top-bar"><div className="top-location"><span>桌面伙伴</span><ChevronRight size={14}/><strong>{page.title}</strong></div><div className="toolbar">
