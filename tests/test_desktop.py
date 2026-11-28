@@ -1,5 +1,6 @@
 import hashlib
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,6 +8,8 @@ from unittest.mock import AsyncMock, patch
 from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
+from httpx import Response
+import numpy as np
 
 from services.mvp.app import create_app
 from services.mvp.bundles import CancelledImport, install_archive
@@ -43,6 +46,32 @@ class OfflineImportTests(unittest.TestCase):
 
 
 class DesktopApiTests(unittest.TestCase):
+    def test_deepseek_balance_uses_the_configured_provider(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            provider=app.state.runtime.provider
+            payload={'is_available':True,'balance_infos':[{'currency':'CNY','total_balance':'12.34','granted_balance':'0'}]}
+            with TestClient(app) as client, patch.object(provider,'key',return_value='fixture'), patch(
+                    'services.agent.providers.deepseek.httpx.AsyncClient') as transport:
+                remote=transport.return_value.__aenter__.return_value
+                remote.get.return_value=Response(200,json=payload)
+                self.assertEqual(client.get('/v1/deepseek/balance').status_code,401)
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                result=client.get('/v1/deepseek/balance')
+                self.assertEqual(result.json(),{'is_available':True,'balance_infos':[{'currency':'CNY','total_balance':'12.34'}]})
+                remote.get.assert_awaited_once_with('https://api.deepseek.com/user/balance',headers={'Authorization':'Bearer fixture'})
+                remote.get.return_value=Response(401)
+                self.assertEqual(client.get('/v1/deepseek/balance').status_code,502)
+
+    def test_legacy_speech_settings_use_the_project_installation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            runtime=app.state.runtime
+            runtime.db.set('settings',{'asr_backend':'whisper','asr_root':'old','whisper_path':'old','asr_hotwords':['小肥鱼']})
+            self.assertEqual(runtime.settings().asr_hotwords,['小肥鱼'])
+            self.assertNotIn('asr_root',runtime.settings().model_dump())
+            runtime.db.close()
+
     def test_role_creation_and_isolated_snapshot(self):
         with tempfile.TemporaryDirectory() as temporary, TestClient(create_app(data=temporary)) as client:
             self.assertEqual(client.get('/v1/state').status_code, 401)
@@ -79,7 +108,7 @@ class DesktopApiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             app=create_app(data=temporary)
             asr=app.state.runtime.asr
-            with TestClient(app) as client, patch.object(asr,'transcribe') as transcribe:
+            with TestClient(app) as client, patch.object(asr,'transcribe_microphone') as transcribe:
                 client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
                 for spoken,wakes in (('我想起了小飞鱼游过海。',False),('喂，小·飞鱼。',True)):
                     transcribe.return_value={'text':spoken}
@@ -88,12 +117,80 @@ class DesktopApiTests(unittest.TestCase):
                 self.assertEqual(result['text'],'')
                 state=client.get('/v1/state').json()
                 self.assertEqual(state['active_role'],'default')
+                self.assertTrue(state['single_turn'])
                 self.assertEqual(state['frames']['default']['phase'],'listening')
                 for engine in ('remote_gpt_sovits','auto'):
                     self.assertEqual(client.post('/v1/tts/preview',json={'engine':engine,'text':'你好'}).status_code,422)
                 role=state['roles'][0]
                 role['voice']['provider']='auto'
                 self.assertEqual(client.put('/v1/roles',json=role).json()['voice']['provider'],'edge')
+
+    def test_microphone_rejects_environmental_noise_before_transcription(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            asr=app.state.runtime.asr
+            with TestClient(app) as client, patch.object(asr,'transcribe') as transcribe:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                rng=np.random.default_rng(52)
+                seconds=np.arange(32000)/16000
+                audio=(.06*np.sin(2*np.pi*92*seconds)+rng.normal(0,.012,len(seconds))).astype('<f4')
+                audio[7000:7100]+=.22
+                audio[17200:17250]-=.22
+                result=client.post('/v1/asr',content=audio.tobytes())
+                self.assertEqual(result.json(),{'text':''})
+                transcribe.assert_not_called()
+                self.assertEqual(client.get('/v1/state').json()['asr_history'],[])
+
+    def test_wake_consumes_one_utterance_and_manual_conversation_remains_active(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            runtime=app.state.runtime
+            with TestClient(app) as client, patch.object(runtime.asr,'transcribe_microphone') as asr, patch.object(runtime,'chat',new_callable=AsyncMock) as chat:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                def say(text):
+                    asr.return_value={'text':text}
+                    return client.post('/v1/asr',content=bytes(6400)).json()
+                self.assertTrue(say('小肥鱼')['listening'])
+                self.assertLessEqual(runtime.active_until-time.monotonic(),10)
+                self.assertFalse(say('讲个笑话')['listening'])
+                self.assertFalse(say('你还在吗')['listening'])
+                chat.assert_awaited_once_with('default','讲个笑话')
+                self.assertFalse(say('小肥鱼，晚上好')['listening'])
+                chat.assert_awaited_with('default','晚上好')
+                client.put('/v1/asr/conversation/default',json={'enabled':True})
+                self.assertFalse(client.get('/v1/state').json()['single_turn'])
+                self.assertTrue(say('小肥鱼，再说一个')['listening'])
+                chat.assert_awaited_with('default','再说一个')
+
+    def test_proactive_role_obeys_frequency_and_uses_existing_dialogue(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            runtime=app.state.runtime
+            with TestClient(app) as client, patch.object(runtime.provider,'key',return_value='fixture'), patch.object(
+                    runtime,'generate',AsyncMock(return_value='今天有什么新鲜事？')) as generate, patch.object(
+                    runtime,'speak',new_callable=AsyncMock) as speak:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                role=client.get('/v1/state').json()['roles'][0]
+                self.assertFalse(role['proactive_enabled'])
+                self.assertEqual(client.put('/v1/roles',json={**role,'proactive_enabled':True,'proactive_minutes':0}).status_code,422)
+                client.put('/v1/roles',json={**role,'proactive_enabled':True,'proactive_minutes':1})
+                with client.websocket_connect('/v1/events') as socket:
+                    socket.receive_json()
+                    client.portal.call(runtime.tick_proactive)
+                    generate.assert_not_called()
+                    self.assertGreater(runtime.proactive_due['default'][1]-time.monotonic(),50)
+                    runtime.proactive_due['default']=(60,time.monotonic()-1)
+                    runtime.proactive_idle_since=time.monotonic()-61
+                    runtime.paused=True
+                    client.portal.call(runtime.tick_proactive)
+                    generate.assert_not_called()
+                    runtime.paused=False
+                    client.portal.call(runtime.tick_proactive)
+                    self.assertEqual(client.get('/v1/history/default').json(),[{'role':'assistant','content':'今天有什么新鲜事？'}])
+                    self.assertTrue(generate.await_args.kwargs['proactive'])
+                    speak.assert_awaited_once_with('default','今天有什么新鲜事？')
+                    client.portal.call(runtime.tick_proactive)
+                    generate.assert_awaited_once()
 
     def test_schedule_persists_for_console_and_pet(self):
         with tempfile.TemporaryDirectory() as temporary, TestClient(create_app(data=temporary)) as client:

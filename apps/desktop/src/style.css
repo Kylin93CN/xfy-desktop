@@ -186,6 +186,10 @@ small, .muted { color: var(--muted); line-height: 1.55; }
 .theme-swatch.dark i,.theme-swatch.dark b { background: #46638d; }
 .theme-swatch.schedule { background: linear-gradient(90deg,#eef2fc 50%,#142038 50%); border-color: #8c9ebe; }
 .theme-swatch.schedule b:last-child { background: linear-gradient(90deg,#c0d0f0 35%,#46638d 35%); }
+.balance-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 14px; padding: 12px 14px; border-radius: 9px; background: var(--inset); border: 1px solid var(--border); }
+.balance-summary h3 { margin: 0 0 4px; font-size: 13px; }
+.balance-values { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; min-height: 24px; }
+.balance-values strong { font-size: 18px; font-variant-numeric: tabular-nums; }
 .theme-times { max-width: 535px; }
 .permission-dialog { position: fixed; inset: 50% auto auto 50%; transform: translate(-50%,-50%); margin: 0; width: min(430px,calc(100% - 32px)); height: max-content; max-height: calc(100% - 32px); overflow: auto; border: 1px solid var(--border); border-radius: 14px; padding: 22px; color: var(--text); background: var(--panel); box-shadow: var(--popup-shadow); }
 body:has(.permission-dialog[open]) { overflow: hidden; }

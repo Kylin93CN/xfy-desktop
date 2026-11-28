@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import httpx
 from .base import AgentResponse, ProviderError, credential_get
 from ..storage.db import now
@@ -21,6 +22,33 @@ class DeepSeekProvider:
         return key
     def capabilities(self):
         return {'stream':True,'tools':True,'vision':self.db.get('deepseek_model','deepseek-chat')=='deepseek-flash'}
+
+    async def balance(self):
+        key=self.key()
+        if not key:
+            raise ProviderError('auth_failed','请先保存 DeepSeek API Key。')
+        try:
+            async with httpx.AsyncClient(timeout=12,trust_env=False) as client:
+                response=await client.get('https://api.deepseek.com/user/balance',headers={'Authorization':'Bearer '+key})
+            if response.status_code!=200:
+                code,message=map_error(response.status_code)
+                raise ProviderError(code,message)
+            data=response.json()
+            available=data['is_available']
+            rows=data['balance_infos']
+            if type(available) is not bool or not isinstance(rows,list):
+                raise ValueError
+            balances=[]
+            for row in rows:
+                currency,amount=row['currency'],row['total_balance']
+                if currency not in ('CNY','USD') or not isinstance(amount,str) or not re.fullmatch(r'-?\d{1,16}(?:\.\d{1,8})?',amount):
+                    raise ValueError
+                balances.append({'currency':currency,'total_balance':amount})
+            return {'is_available':available,'balance_infos':balances}
+        except httpx.HTTPError:
+            raise ProviderError('network_error','无法连接 DeepSeek 查询余额，请稍后再试。') from None
+        except (ValueError,KeyError,TypeError):
+            raise ProviderError('invalid_response','DeepSeek 返回的余额格式异常。') from None
 
 
     async def chat(self,messages,tools=None,*,thinking=None):

@@ -83,6 +83,8 @@ class Role(StrictModel):
     persona:Persona=Field(default_factory=Persona)
     wake_words:list[str]=Field(default_factory=list,max_length=8)
     visible:bool=True
+    proactive_enabled:bool=False
+    proactive_minutes:int=Field(default=30,ge=1,le=240,strict=True)
     animations:dict[str,str]=Field(default_factory=dict,max_length=len(ROLE_ANIMATION_STATES))
     animation_ids:list[str]=Field(default_factory=list,max_length=512)
     idle_animations:list[IdleAnimation]=Field(default_factory=list,max_length=64)
@@ -119,9 +121,6 @@ class Appearance(StrictModel):
 
 class Settings(StrictModel):
     model:str=Field(default='deepseek-flash',min_length=1,max_length=120)
-    asr_backend:str=Field(default='funasr',pattern=r'^(funasr|whisper)$')
-    asr_root:str=Field(default='',max_length=4096)
-    whisper_path:str=Field(default='',max_length=4096)
     asr_hotwords:list[str]=Field(default_factory=list,max_length=64)
     silence_seconds:float=Field(default=.8,ge=.3,le=3)
     threshold:float=Field(default=.015,ge=.003,le=.2)

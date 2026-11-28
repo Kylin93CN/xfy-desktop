@@ -18,16 +18,15 @@ SERVICE='xiaofeiyu-local-asr'
 
 class ASREngine:
     def __init__(self,models=None):
-        self.directory=Path(models or os.environ.get('MYPET_ASR_MODELS') or ROOT/'models/funasr')
-        self.online=None;self.final=None;self.ready=False
-        self.lock=threading.Lock();self.sessions={}
+        self.directory=Path(models or ROOT/'models/funasr')
+        self.final=None;self.ready=False
+        self.lock=threading.Lock()
 
     def load(self):
         from funasr import AutoModel
         options=dict(device='cpu',ncpu=4,disable_update=True,disable_log=True,disable_pbar=True,trust_remote_code=False)
-        for folder in ('streaming','final'):
-            if not (self.directory/folder/'model.pt').is_file():raise ValueError('请先运行本地 ASR 准备脚本，模型尚未安装。')
-        self.online=AutoModel(model=str(self.directory/'streaming'),**options)
+        if not (self.directory/'final/model.pt').is_file():
+            raise ValueError('请先运行本地 ASR 准备脚本，模型尚未安装。')
         self.final=AutoModel(model=str(self.directory/'final'),**options)
         self.ready=True
 
@@ -39,29 +38,9 @@ class ASREngine:
             result=self.final.generate(input=samples,hotword=' '.join(words),disable_pbar=True,disable_log=True,batch_size=1)
             return self.text(result)
 
-    def partial(self,id,samples):
-        with self.lock:
-            current=time.monotonic()
-            self.sessions={k:v for k,v in self.sessions.items() if current-v['used']<90}
-            if id not in self.sessions:
-                if len(self.sessions)>=8:raise ValueError('实时识别会话已满。')
-                self.sessions[id]={'cache':{},'buffer':np.empty(0,dtype=np.float32),'text':'','used':current,'samples':0}
-            session=self.sessions[id];session['used']=current;session['samples']+=len(samples)
-            if session['samples']>16000*65:
-                self.sessions.pop(id,None);raise ValueError('单次识别超过时长限制。')
-            session['buffer']=np.concatenate([session['buffer'],samples])
-            while len(session['buffer'])>=9600:
-                chunk=session['buffer'][:9600];session['buffer']=session['buffer'][9600:]
-                result=self.online.generate(input=chunk,cache=session['cache'],is_final=False,chunk_size=[0,10,5],encoder_chunk_look_back=4,decoder_chunk_look_back=1,disable_pbar=True,disable_log=True)
-                session['text']+=self.text(result)
-            return session['text']
-
-    def reset(self,id):
-        with self.lock:self.sessions.pop(id,None)
-
     def close(self):
         with self.lock:
-            self.ready=False;self.sessions.clear();self.online=None;self.final=None;gc.collect()
+            self.ready=False;self.final=None;gc.collect()
 
 
 def create_app(engine=None,token=None):
@@ -101,7 +80,7 @@ def create_app(engine=None,token=None):
         return samples
 
     @app.get('/api/service/health')
-    async def health():return {'service':SERVICE,'instance':app.state.instance,'ready':engine.ready,'backend':'funasr-2pass','device':'cpu'}
+    async def health():return {'service':SERVICE,'instance':app.state.instance,'ready':engine.ready,'backend':'funasr-seaco','device':'cpu'}
 
     @app.post('/v1/final')
     async def final(request:Request):
@@ -116,20 +95,6 @@ def create_app(engine=None,token=None):
         try:text=await asyncio.to_thread(engine.transcribe,samples,words)
         except Exception:raise HTTPException(503,'本地句尾复核失败。') from None
         return {'text':text,'language':'zh','latency_ms':round((time.monotonic()-started)*1000)}
-
-    @app.post('/v1/partial/{id}')
-    async def partial(id:str,request:Request):
-        import re
-        if not re.fullmatch('[a-f0-9-]{16,40}',id):raise HTTPException(400,'会话编号无效。')
-        samples=await audio(request,16000*2)
-        try:text=await asyncio.to_thread(engine.partial,id,samples)
-        except Exception:raise HTTPException(503,'实时识别失败。') from None
-        return {'text':text}
-
-    @app.delete('/v1/partial/{id}')
-    async def reset(id:str):
-        if len(id)>40:raise HTTPException(400,'会话编号无效。')
-        await asyncio.to_thread(engine.reset,id);return {'ok':True}
 
     @app.post('/api/service/shutdown')
     async def shutdown():

@@ -29,8 +29,8 @@ export default function PetWindow({identifier}:{identifier:string}) {
   useAppearance(appearance);
   const phase=frame?.phase??"idle";
   useDesktopConnection(({type,payload})=>{
-    if(type==="state"){setRole(payload.roles[0]);setFrame(payload.frames[identifier]);setPaused(payload.paused);setContinuous(payload.active_role===identifier);setAppearance(payload.appearance);refresh(value=>value+1);}
-    if(type==="asr.conversation")setContinuous(payload.role_id===identifier);
+    if(type==="state"){setRole(payload.roles[0]);setFrame(payload.frames[identifier]);setPaused(payload.paused);setContinuous(payload.active_role===identifier&&!payload.single_turn);setAppearance(payload.appearance);refresh(value=>value+1);}
+    if(type==="asr.conversation")setContinuous(payload.role_id===identifier&&!payload.single_turn);
     if(type==="run"&&!payload.id)setFrame(null);
     if(type==="frame")setFrame(payload);
     if(type==="animations")refresh(value=>value+1);
@@ -106,7 +106,6 @@ export default function PetWindow({identifier}:{identifier:string}) {
         api(`/asr/conversation/${identifier}`,'PUT',{enabled:false}):emitTo('main','pet-start-conversation',identifier))}>
         {continuous?<MicOff size={16}/>:<Mic size={16}/>}<span>{continuous?'结束长对话':'开始长对话'}</span>
       </button>
-      <button role="menuitem" onClick={()=>menuAction(()=>invoke('toggle_desktop_icons'))}><Monitor size={16}/><span>显示／隐藏桌面图标</span></button>
       <div className="pet-menu-divider" role="separator"/>
       <button role="menuitem" className="pet-quit" onClick={()=>menuAction(()=>invoke('exit_desktop'))}><LogOut size={16}/><span>退出</span></button>
     </div>}

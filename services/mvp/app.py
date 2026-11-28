@@ -13,7 +13,7 @@ from pydantic import Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from services.agent.animations import MAX_UPLOAD
-from services.agent.providers.base import credential_get, credential_set
+from services.agent.providers.base import ProviderError, credential_get, credential_set
 from services.agent.memory.service import TYPES
 from .memory_graph import memory_graph
 from .models import EdgeVoiceName, Role, Settings, StrictModel, VoiceEngine
@@ -99,8 +99,13 @@ def create_app(root=ROOT, data=None):
     @asynccontextmanager
     async def lifespan(app):
         app.state.loop=asyncio.get_running_loop()
-        yield
-        await runtime.close()
+        proactive=asyncio.create_task(runtime.proactive_loop())
+        try:
+            yield
+        finally:
+            proactive.cancel()
+            await asyncio.gather(proactive,return_exceptions=True)
+            await runtime.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.runtime=runtime
@@ -152,6 +157,8 @@ def create_app(root=ROOT, data=None):
         await socket.accept()
         queue=asyncio.Queue(maxsize=64)
         runtime.clients.add(queue)
+        if not role_id:
+            runtime.console_clients+=1
 
         async def send_updates():
             await socket.send_json({'type':'state','payload':runtime.snapshot(role_id)})
@@ -164,7 +171,8 @@ def create_app(root=ROOT, data=None):
                         except ValueError:
                             break
                     elif kind=='asr.conversation':
-                        payload={'role_id':role_id if payload.get('role_id')==role_id else None}
+                        if payload['role_id']!=role_id:
+                            payload={'role_id':None,'single_turn':False}
                     elif kind not in {'frame','animations','run'} or (
                             kind!='run' and payload.get('role_id')!=role_id):
                         continue
@@ -179,6 +187,8 @@ def create_app(root=ROOT, data=None):
             await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
         finally:
             runtime.clients.discard(queue)
+            if not role_id:
+                runtime.console_clients-=1
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks,return_exceptions=True)
@@ -217,6 +227,13 @@ def create_app(root=ROOT, data=None):
             raise ValueError('无法保存到 Windows 凭据管理器。')
         await runtime.emit('state',runtime.snapshot())
         return {'configured':bool(runtime.provider.key())}
+
+    @app.get('/v1/deepseek/balance')
+    async def deepseek_balance():
+        try:
+            return await runtime.provider.balance()
+        except ProviderError as error:
+            return JSONResponse({'message':str(error)},502)
 
     @app.post('/v1/chat')
     async def chat(body:Text):

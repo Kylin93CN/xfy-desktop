@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(windows)] use std::os::windows::process::CommandExt;
 mod service_job;
 mod mvp_files;
-mod desktop_icons;
 mod microphone;
 
 mod mvp_power;
@@ -145,7 +144,7 @@ fn main(){
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             sync_role_windows, mvp_files::pick_local_path, mvp_files::open_animation_directory,
-            desktop_icons::toggle_desktop_icons, microphone::get_mic_permission, microphone::set_mic_permission, exit_desktop
+            microphone::get_mic_permission, microphone::set_mic_permission, exit_desktop
         ])
         .setup(|app|{
             let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize()?;
@@ -188,7 +187,6 @@ fn main(){
                 .title("小肥鱼 · 桌面伙伴")
                 .inner_size(1300.0,900.0).min_inner_size(900.0,650.0).build()?;
             microphone::install(&console,&app.state::<microphone::MicrophoneAccess>(),port)?;
-            desktop_icons::install_shortcut(app.handle())?;
             mvp_power::install(app.handle(),root.join(".runtime/session-state.json"))?;
             std::fs::write(root.join(".runtime/desktop.json"),serde_json::json!({"pid":std::process::id(),"port":port,"backend_pid":api_pid,"console_window":console.hwnd()?.0 as isize}).to_string())?;
             Ok(())

@@ -13,11 +13,11 @@ class Dialogue:
         self.db.execute('INSERT INTO messages VALUES(?,?,?,?,?,?)',(message_id,session,who,text,'desktop',now()))
         return message_id
 
-    async def generate(self,role_id,utterance,exchange=None,*,recalled_ids=None):
+    async def generate(self,role_id,utterance,exchange=None,*,recalled_ids=None,proactive=False):
         role=self.role(role_id)
         if not self.provider.key():raise ValueError('请在「设置与日志」保存 DeepSeek API Key。')
         context={'persona':role.persona.model_dump(),'local_time':time.strftime('%Y-%m-%d %H:%M:%S %z')}
-        if role_id=='default' and exchange is None:
+        if role_id=='default' and exchange is None and not proactive:
             memories=self.memory.retrieve('primary',utterance)
             context['memory']=[r['content'] for r in memories]
             if recalled_ids is not None:recalled_ids.extend(r['id'] for r in memories)

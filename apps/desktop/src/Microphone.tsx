@@ -17,12 +17,11 @@ export default function Microphone({enabled,busy,settings,awake,report}:{enabled
       const fragments=buffered;buffered=[];speech=0;quiet=0;working=true;
       const samples=new Float32Array(fragments.length*1600);
       fragments.forEach((part,index)=>samples.set(part,index*1600));
-      setPhase("识别中");
       try {
         const response=await fetch('/v1/asr',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Pet-Client':'desktop'},body:samples.buffer});
         if(!response.ok)throw new Error((await response.json()).message||'本地识别未完成。');
       } catch(error) {if(!closed)now.current.report((error as Error).message);}
-      finally {working=false;if(!closed)setPhase("监听中");}
+      finally {working=false;}
     }
     async function start() {
       try {
@@ -71,7 +70,7 @@ export default function Microphone({enabled,busy,settings,awake,report}:{enabled
     }
     void start();
     return ()=>{closed=true;clearMeter();stream?.getTracks().forEach(track=>track.stop());if(context?.state!=="closed")void context?.close().catch(()=>{});};
-  },[enabled,settings.asr_backend,settings.asr_root,settings.whisper_path]);
+  },[enabled]);
   return <span className="status-chip" data-active={enabled&&phase!=="未就绪"} title="麦克风输入声量">
     <span className="mic-wave" aria-hidden="true" ref={meter}>{Array.from({length:7},(_,index)=><i key={index}/>)}</span>
     <span>{enabled&&awake?`已唤醒 · ${awake}`:phase}</span>

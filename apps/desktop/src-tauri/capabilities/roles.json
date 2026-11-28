@@ -14,7 +14,6 @@
     "core:default",
     "core:window:allow-start-dragging",
     "core:window:allow-set-focus",
-    "allow-toggle-desktop-icons",
     "allow-exit-desktop"
   ]
 }

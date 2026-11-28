@@ -114,12 +114,6 @@ export default function App() {
     firstMic.current=true;
     if(mic&&!microphone.decided)void microphone.request().then(setMic);
   },[microphone,connected,mic,setMic]);
-  useEffect(()=>{
-    if(!isTauri())return;
-    let disposed=false,off:(()=>void)|undefined;
-    void listen<string>('desktop-icons-error',event=>report(event.payload)).then(unlisten=>{if(disposed)unlisten();else off=unlisten;});
-    return ()=>{disposed=true;off?.();};
-  },[report]);
   const {allowed,request}=microphone;
   useEffect(()=>{
     if(!isTauri())return;

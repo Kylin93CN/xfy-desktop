@@ -6,11 +6,9 @@ from pathlib import Path
 os.environ['TQDM_DISABLE']='1'
 from modelscope import snapshot_download
 
-ROOT=Path(__file__).resolve().parents[1]/'models/funasr'
-MODELS={
-    'streaming':('iic/speech_paraformer-large_asr_nat-zh-cn-16k-common-vocab8404-online','4fdfb48ed4471777c9a511e96a2acae17f77cac9d709cc756634622769192a64'),
-    'final':('iic/speech_seaco_paraformer_large_asr_nat-zh-cn-16k-common-vocab8404-pytorch','3d491689244ec5dfbf9170ef3827c358aa10f1f20e42a7c59e15e688647946d1'),
-}
+MODEL=Path(__file__).resolve().parents[1]/'models/funasr/final'
+REPOSITORY='iic/speech_seaco_paraformer_large_asr_nat-zh-cn-16k-common-vocab8404-pytorch'
+SHA256='3d491689244ec5dfbf9170ef3827c358aa10f1f20e42a7c59e15e688647946d1'
 
 def digest(path):
     value=hashlib.sha256()
@@ -19,9 +17,8 @@ def digest(path):
     return value.hexdigest()
 
 if __name__=='__main__':
-    for name,(repository,expected) in MODELS.items():
-        directory=ROOT/name
-        if not (directory/'model.pt').is_file():
-            snapshot_download(repository,local_dir=str(directory),ignore_patterns=['*.png','*.jpg','*.wav','*.mp3','*.onnx'])
-        if digest(directory/'model.pt')!=expected:raise SystemExit('Model checkpoint changed; preserve it and review before updating the verified checksum.')
-        print(name+' checkpoint verified')
+    required=['model.pt','configuration.json','config.yaml','am.mvn','seg_dict','tokens.json']
+    if not all((MODEL/name).is_file() for name in required):
+        snapshot_download(REPOSITORY,local_dir=str(MODEL),allow_patterns=required)
+    if digest(MODEL/'model.pt')!=SHA256:raise SystemExit('Model checkpoint changed; preserve it and review before updating the verified checksum.')
+    print('SeACo-Paraformer checkpoint verified')

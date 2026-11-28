@@ -1,14 +1,14 @@
 import {useEffect,useRef,useState} from "react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {getCurrentWindow} from "@tauri-apps/api/window";
-import {Clock3,FolderOpen,Moon,Sparkles,Sun,Upload} from "lucide-react";
+import {Clock3,FolderOpen,Moon,RefreshCw,Sparkles,Sun,Upload} from "lucide-react";
 import {api} from "./api";
 import type {Appearance} from "./appearance";
 import CommaListInput from "./CommaListInput";
-import LocalPathInput from "./LocalPathInput";
 import {animationUrl,edgeVoices,phases,voiceEngines,type Clip,type Phase,type Role,type Settings,type Snapshot,type VoiceEngine,type VoiceStatus} from "./types";
 
 type Report=(message:string,error?:boolean)=>void;
+type DeepSeekBalance={is_available:boolean;balance_infos:{currency:'CNY'|'USD';total_balance:string}[]};
 
 export function useClips(roleId:string,revision:number,report:Report){
   const [result,setResult]=useState<{roleId:string;clips:Clip[]}>({roleId:"",clips:[]});
@@ -73,6 +73,13 @@ export function Roles({role,clips,report,onSelect}:{role:Role;clips:Clip[];repor
       <div className="form-grid"><label className="check"><input type="checkbox" checked={draft.visible} onChange={event=>edit({visible:event.target.checked})}/>显示在桌面</label>
         <label>动画比例 {Math.round(draft.animation_scale*100)}%<input type="range" min={.5} max={2} step={.05} value={draft.animation_scale}
           onChange={event=>edit({animation_scale:event.target.valueAsNumber})}/></label></div>
+      <h3>主动交流</h3>
+      <label className="check"><input type="checkbox" checked={draft.proactive_enabled}
+        onChange={event=>edit({proactive_enabled:event.target.checked})}/>空闲时主动开口</label>
+      {draft.proactive_enabled&&<><label>主动交流间隔（分钟）<input type="number" min={1} max={240} step={1}
+        value={Number.isFinite(draft.proactive_minutes)?draft.proactive_minutes:''}
+        onChange={event=>edit({proactive_minutes:event.target.valueAsNumber})}/></label>
+        <p className="muted">角色显示在桌面、对话空闲时才会开口。需要已配置的 DeepSeek。</p></>}
     </section>
     <section className="panel"><h2>角色声音</h2>
       <div className="form-grid"><label>声音引擎<select value={voice.provider} onChange={event=>edit({voice:{...voice,provider:event.target.value as VoiceEngine}})}>
@@ -180,6 +187,18 @@ export function Animations({role,clips,report,refresh}:{role:Role;clips:Clip[];r
 export function Preferences({state,report}:{state:Snapshot;report:Report}){
   const [value,setValue]=useState(state.settings),[key,setKey]=useState('');
   const [configured,setConfigured]=useState(state.key_configured);
+  const [balance,setBalance]=useState<DeepSeekBalance>();
+  const [balanceError,setBalanceError]=useState('');
+  const [balanceLoading,setBalanceLoading]=useState(false);
+  const [balanceRevision,refreshBalance]=useState(0);
+  useEffect(()=>{
+    if(!configured)return;
+    let active=true;
+    setBalanceLoading(true);setBalanceError('');
+    void api<DeepSeekBalance>('/deepseek/balance').then(result=>{if(active)setBalance(result);},
+      error=>{if(active){setBalance(undefined);setBalanceError(error.message);}}).finally(()=>{if(active)setBalanceLoading(false);});
+    return ()=>{active=false;};
+  },[configured,balanceRevision]);
   const update=(next:Partial<Settings>)=>setValue(current=>({...current,...next}));
   const appearance=value.appearance;
   const updateAppearance=(patch:Partial<Appearance>)=>update({appearance:{...appearance,...patch}});
@@ -200,20 +219,28 @@ export function Preferences({state,report}:{state:Snapshot;report:Report}){
     <section className="panel"><h2>对话模型</h2><div className="form-grid"><label>DeepSeek 模型<input value={value.model} onChange={event=>update({model:event.target.value})}/></label>
       <label>DeepSeek API Key<input type="password" autoComplete="off" value={key} placeholder={configured?'已配置':'输入密钥'} onChange={event=>setKey(event.target.value)}/></label></div>
       <div className="actions"><button className="secondary" disabled={!key.trim()} onClick={()=>void api<{configured:boolean}>('/api-key','PUT',{key}).then(result=>{
-        setConfigured(result.configured);setKey('');report('API Key 已保存到系统凭据。',false);
+        setConfigured(result.configured);setKey('');setBalance(undefined);refreshBalance(value=>value+1);report('API Key 已保存到系统凭据。',false);
       }).catch(error=>report(error.message))}>保存 API Key</button></div>
+      <div className="balance-summary"><div><h3>DeepSeek API 余额</h3>
+        <div role="status" className="balance-values">
+          {!configured?<span className="muted">保存 API Key 后可查询</span>:balanceLoading?<span className="muted">正在查询…</span>:
+            balanceError?<span className="muted">{balanceError}</span>:balance&&<>
+              {balance.balance_infos.map(row=><strong key={row.currency}>{row.currency==='CNY'?'¥':'US$'}{row.total_balance}</strong>)}
+              {!balance.is_available&&<span className="muted">余额不足</span>}
+              {balance.is_available&&!balance.balance_infos.length&&<span className="muted">暂无余额记录</span>}
+            </>}
+        </div>
+      </div><button type="button" className="secondary" disabled={!configured||balanceLoading} onClick={()=>refreshBalance(value=>value+1)}><RefreshCw size={15}/>刷新余额</button></div>
     </section>
     <section className="panel"><h2>本地语音识别</h2>
-      <p className="muted">FunASR 需要先安装本地运行环境和模型。已有安装可直接选择对应的项目目录。</p>
-      <div className="form-grid"><label>识别引擎<select value={value.asr_backend} onChange={event=>update({asr_backend:event.target.value})}>
-        <option value="funasr">FunASR</option><option value="whisper">faster-whisper</option></select></label>
-        {value.asr_backend==='funasr'?<LocalPathInput kind="root" label="FunASR 项目目录" value={value.asr_root} onChange={path=>update({asr_root:path})} onError={report}/>:
-          <LocalPathInput kind="root" label="faster-whisper 模型目录" value={value.whisper_path} onChange={path=>update({whisper_path:path})} onError={report}/>}</div>
+      <p><strong>FunASR · SeACo-Paraformer</strong> · {state.asr_installed?'已安装':'未安装'}</p>
+      <p className="muted">人声检测在本机运行。FunASR 模型约 1 GB，按需安装在项目的 <code>models/funasr/final</code>。</p>
+      {!state.asr_installed&&<p className="muted">在项目目录运行 <code>powershell -NoProfile -File scripts/setup-local-asr.ps1</code> 安装。</p>}
       <label>识别热词<CommaListInput value={value.asr_hotwords} onChange={asr_hotwords=>update({asr_hotwords})}/></label>
       <div className="form-grid"><label>静默结束一句（秒）<input type="number" step={.1} min={.3} max={3} value={value.silence_seconds}
         onChange={event=>update({silence_seconds:event.target.valueAsNumber})}/></label>
         <label>连续对话（秒）<input type="number" min={10} max={300} value={value.continuous_seconds} onChange={event=>update({continuous_seconds:event.target.valueAsNumber})}/></label>
-        <label>识别阈值<input type="number" min={.003} max={.2} step={.002} value={value.threshold} onChange={event=>update({threshold:event.target.valueAsNumber})}/></label>
+        <label>麦克风收音阈值<input type="number" min={.003} max={.2} step={.002} value={value.threshold} onChange={event=>update({threshold:event.target.valueAsNumber})}/></label>
         <label>无语音气泡时长（秒）<input type="number" min={0} value={value.bubble_seconds} onChange={event=>update({bubble_seconds:event.target.valueAsNumber})}/></label></div>
       <button onClick={()=>void api('/settings','PUT',{...value,appearance:state.settings.appearance}).then(()=>report('设置已保存。',false)).catch(error=>report(error.message))}>保存设置</button>
     </section>

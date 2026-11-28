@@ -13,7 +13,7 @@ from services.agent.storage.db import Database, uid, now
 from services.agent.voice.asr import ASRManager
 from services.agent.voice.tts import WindowsTTS
 
-from .adapters import EdgeTTS, LocalSpeechASR
+from .adapters import EdgeTTS
 from .breeze_tts import BreezeTTS
 from .bundles import PortableVoices
 from .dialogue import Dialogue
@@ -22,6 +22,7 @@ from .voice_jobs import VoiceJobs
 
 
 LOG = logging.getLogger(__name__)
+WAKE_REPLY_SECONDS = 10
 DSH_DEFAULTS = {
     'idle':'idle/待机呼吸休闲', 'listening':'turn/东张西望', 'thinking':'random/工作状态-思考冒泡',
     'speaking':'random/碎碎念-对屏碎碎念', 'happy':'click/点击回应-开心跃动', 'picked':'drag/被鼠标拖拽悬空反馈',
@@ -44,8 +45,8 @@ class Runtime(Dialogue):
         self.portable = PortableVoices(data)
         self.voice_jobs = VoiceJobs(self)
         self.asr = ASRManager(self.db, root)
-        self.asr.local = LocalSpeechASR(root)
         self.clients = set()
+        self.console_clients = 0
         self.paused = False
         self.run_id = None
         self.task = None
@@ -54,8 +55,13 @@ class Runtime(Dialogue):
         self.asr_history = []
         self.notices = []
         self.active_role = None
+        self.single_turn = False
         self.active_until = 0
         self.listen_expiry = None
+        self.recognizing = 0
+        self.proactive_due = {}
+        self.proactive_idle_since = time.monotonic()
+        self.proactive_quiet_until = 0
         if not self.db.get('roles'):
             self.db.set('roles', [Role(id='default', wake_words=['小肥鱼','小鱼']).model_dump()])
         self.install_default_animations()
@@ -77,21 +83,17 @@ class Runtime(Dialogue):
 
     def settings(self):
         stored=self.db.get('settings', {})
-        stored.pop('demo',None)
+        for legacy in ('demo','asr_backend','asr_root','whisper_path'):
+            stored.pop(legacy,None)
         return Settings.model_validate(stored)
 
     def apply_settings(self, settings):
         self.db.set('settings', settings.model_dump())
         self.db.set('deepseek_model', settings.model)
-        self.db.set('voice_config', {'asr_backend':settings.asr_backend,'local_asr_root':settings.asr_root or str(self.root),
-            'asr_model':settings.whisper_path,'local_asr_port':17434,'asr_hotwords':settings.asr_hotwords,
+        self.db.set('voice_config', {'local_asr_port':17434,'asr_hotwords':settings.asr_hotwords,
             'wake_words':[word for role in self.roles() for word in role.wake_words]})
 
     async def configure(self, settings):
-        previous = self.db.get('voice_config', {})
-        if (settings.asr_backend, settings.asr_root or str(self.root), settings.whisper_path) != (
-                previous.get('asr_backend'), previous.get('local_asr_root'), previous.get('asr_model')):
-            await asyncio.to_thread(self.asr.close)
         self.apply_settings(settings)
         await self.emit('state', self.snapshot())
 
@@ -184,7 +186,8 @@ class Runtime(Dialogue):
 
     def snapshot(self, role_id=None):
         common = {'roles':[item.model_dump() for item in self.roles()], 'paused':self.paused,
-                  'frames':self.frames, 'run_id':self.run_id, 'active_role':self.active_role}
+                  'frames':self.frames, 'run_id':self.run_id, 'active_role':self.active_role,
+                  'single_turn':self.single_turn}
         if role_id:
             role = self.role(role_id)
             return {'roles':[{'id':role.id,'name':role.persona.identity['name'],'visible':role.visible,
@@ -192,8 +195,9 @@ class Runtime(Dialogue):
                               'animation_scale':role.animation_scale,'audio':role.audio}],
                     'paused':self.paused,'frames':{role_id:self.frames.get(role_id)},'run_id':self.run_id,
                     'active_role':role_id if self.active_role==role_id else None,
+                    'single_turn':self.active_role==role_id and self.single_turn,
                     'appearance':self.settings().appearance.model_dump()}
-        return {**common,'settings':self.settings().model_dump(),'asr_history':self.asr_history,
+        return {**common,'settings':self.settings().model_dump(),'asr_installed':self.asr.installed(),'asr_history':self.asr_history,
                 'notices':self.notices,'key_configured':bool(self.provider.key()),'auto_memory':self.db.get('auto_memory',True)}
 
     async def emit(self, kind, payload):
@@ -266,7 +270,7 @@ class Runtime(Dialogue):
             task.cancel()
             await asyncio.gather(task,return_exceptions=True)
 
-    async def start(self, operation):
+    async def start(self, operation, *, proactive=False):
         if self.paused:
             raise ValueError('桌宠当前处于暂停状态。')
         await self.stop()
@@ -284,6 +288,11 @@ class Runtime(Dialogue):
                     LOG.exception('Dialogue failed')
                 await self.notice(str(error) if isinstance(error,(ValueError,ProviderError)) else '对话失败，请检查模型和服务状态。')
             finally:
+                ended=time.monotonic()
+                if proactive:
+                    self.proactive_quiet_until=ended+30
+                else:
+                    self.proactive_idle_since=ended
                 self.run_id=None
                 self.playback=None
                 self.frames={}
@@ -293,6 +302,36 @@ class Runtime(Dialogue):
                     await self.frame(self.active_role,'listening')
         self.task=asyncio.create_task(execute())
         return {'run_id':run}
+
+    async def proactive_loop(self):
+        while True:
+            await asyncio.sleep(2)
+            await self.tick_proactive()
+
+    async def tick_proactive(self):
+        instant=time.monotonic()
+        schedule={role.id:role.proactive_minutes*60 for role in self.roles() if role.visible and role.proactive_enabled}
+        previous=self.proactive_due
+        self.proactive_due={identifier:previous[identifier] if identifier in previous and previous[identifier][0]==seconds
+                            else (seconds,instant+seconds) for identifier,seconds in schedule.items()}
+        if (not schedule or not self.console_clients or self.paused or self.run_id or self.active_role
+                or self.recognizing or self.voice_jobs.running or instant<self.proactive_quiet_until):
+            return
+        ready=[(due,identifier) for identifier,(seconds,due) in self.proactive_due.items()
+               if instant>=max(due,self.proactive_idle_since+seconds)]
+        if not ready or not self.provider.key():
+            return
+        _,identifier=min(ready)
+        self.proactive_due[identifier]=(schedule[identifier],instant+schedule[identifier])
+
+        async def operation():
+            await self.frame(identifier,'thinking')
+            text=await self.generate(identifier,'请作为桌面伙伴主动跟用户打个招呼，或自然开启一个轻松的话题。'
+                                     '只说一两句，避免重复之前的开场。',proactive=True)
+            self.append(identifier,'assistant',text)
+            await self.emit('message',{'role_id':identifier,'text':text})
+            await self.speak(identifier,text)
+        await self.start(operation,proactive=True)
 
     async def chat(self, identifier, text):
         self.role(identifier)
@@ -338,7 +377,7 @@ class Runtime(Dialogue):
     def refresh_listening(self):
         if self.listen_expiry:
             self.listen_expiry.cancel()
-        seconds=self.settings().continuous_seconds
+        seconds=WAKE_REPLY_SECONDS if self.single_turn else self.settings().continuous_seconds
         self.active_until=time.monotonic()+seconds
 
         def expire():
@@ -354,19 +393,22 @@ class Runtime(Dialogue):
             self.listen_expiry.cancel()
             self.listen_expiry=None
         old,self.active_role=self.active_role,None
+        self.single_turn=False
         if old and self.frames.get(old,{}).get('phase')=='listening':
             await self.frame(old,'idle')
         if old:
-            await self.emit('asr.conversation',{'role_id':None})
+            self.proactive_idle_since=time.monotonic()
+            await self.emit('asr.conversation',{'role_id':None,'single_turn':False})
 
-    async def begin_listening(self, identifier):
+    async def begin_listening(self, identifier, *, single_turn=False):
         if self.paused or not self.role(identifier).visible:
             raise ValueError('请先显示角色并解除暂停。')
-        changed=self.active_role!=identifier
-        if changed:
+        if self.active_role!=identifier:
             await self.end_listening()
+        if self.active_role!=identifier or self.single_turn!=single_turn:
             self.active_role=identifier
-            await self.emit('asr.conversation',{'role_id':identifier})
+            self.single_turn=single_turn
+            await self.emit('asr.conversation',{'role_id':identifier,'single_turn':single_turn})
         self.refresh_listening()
         if not self.run_id:
             await self.frame(identifier,'listening')
@@ -374,7 +416,11 @@ class Runtime(Dialogue):
     async def recognize(self,samples):
         if self.paused or self.run_id or self.voice_jobs.running:
             return {'text':''}
-        result=await asyncio.to_thread(self.asr.transcribe,samples)
+        self.recognizing+=1
+        try:
+            result=await asyncio.to_thread(self.asr.transcribe_microphone,samples)
+        finally:
+            self.recognizing-=1
         text=result['text'].strip()
         if not text or self.run_id or self.paused:
             return {'text':''}
@@ -392,16 +438,23 @@ class Runtime(Dialogue):
                         matches.append((exact,len(keyword(word)),role.id,remainder))
         if matches:
             _,_,identifier,text=max(matches)
-            await self.begin_listening(identifier)
+            continuous=self.active_role==identifier and not self.single_turn and time.monotonic()<=self.active_until
+            await self.begin_listening(identifier,single_turn=not continuous)
         elif time.monotonic()>self.active_until:
             await self.end_listening()
         if self.active_role:
-            self.refresh_listening()
+            identifier=self.active_role
             if text:
-                await self.chat(self.active_role,text)
+                if self.single_turn:
+                    await self.end_listening()
+                else:
+                    self.refresh_listening()
+                await self.chat(identifier,text)
         return {'text':text,'listening':bool(self.active_role)}
 
     async def set_paused(self, value):
+        if self.paused!=value:
+            self.proactive_idle_since=time.monotonic()
         self.paused=value
         if value:
             await self.stop()

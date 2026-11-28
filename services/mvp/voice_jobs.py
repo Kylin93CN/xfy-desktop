@@ -168,8 +168,7 @@ class VoiceJobs:
         url = await self.voices.start('breeze')
         dataset = []
         candidates = []
-        settings = self.runtime.settings()
-        has_asr = bool(settings.asr_root or settings.whisper_path)
+        has_asr = self.runtime.asr.installed()
         for start in range(0,len(lines),4):
             self.check()
             group = lines[start:start+4]

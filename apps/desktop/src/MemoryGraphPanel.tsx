@@ -1,5 +1,5 @@
-import {useEffect, useMemo, useState} from "react";
-import {AudioLines, CircleDot, Clock3, Orbit, Quote, Search} from "lucide-react";
+import {useEffect, useMemo, useRef, useState} from "react";
+import {AudioLines, Check, ChevronDown, CircleDot, Clock3, ListFilter, Orbit, Quote, Search} from "lucide-react";
 import {api} from "./api";
 import type {Theme} from "./appearance";
 import MemoryNebula, {type NebulaHub,type NebulaNode} from "./MemoryNebula";
@@ -59,6 +59,16 @@ export default function MemoryGraphPanel({revision,theme}:{revision:number;theme
   const [category,setCategory]=useState("");
   const [selected,setSelected]=useState("");
   const [draft,setDraft]=useState<{id:string;text:string;type:string}|null>(null);
+  const filterMenu=useRef<HTMLDetailsElement>(null);
+  const filterButton=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    const dismiss=(event:PointerEvent)=>{
+      const menu=filterMenu.current;
+      if(menu?.open&&!menu.contains(event.target as Node))menu.open=false;
+    };
+    document.addEventListener('pointerdown',dismiss);
+    return ()=>document.removeEventListener('pointerdown',dismiss);
+  },[]);
   useEffect(()=>{
     let disposed=false;
     setError("");
@@ -79,14 +89,28 @@ export default function MemoryGraphPanel({revision,theme}:{revision:number;theme
     const ids=new Set([...priority,...records.filter(row=>!priority.includes(row))].slice(0,graphLimit).map(row=>row.id));
     return layout(records.filter(row=>ids.has(row.id)));
   },[records,active,selected]);
-  const counts=Object.entries(types).map(([type,info])=>({type,...info,count:data?.records.filter(row=>row.type===type).length ?? 0})).filter(row=>row.count);
+  const counts=[{type:'',name:'全部类型',color:'',count:data?.records.length??0},...Object.entries(types).map(([type,info])=>
+    ({type,...info,count:data?.records.filter(row=>row.type===type).length??0}))];
+  function closeFilter(){
+    if(filterMenu.current)filterMenu.current.open=false;
+    filterButton.current?.focus();
+  }
   return <section className="mg-page" aria-label="小肥鱼的长期记忆">
     <div className="mg-tools">
       <div className="mg-search"><Search size={17} aria-hidden="true"/>
         <input aria-label="搜索记忆" placeholder="搜索记忆或原话" value={query} onChange={event=>setQuery(event.target.value)} /></div>
-      <select aria-label="按记忆类型筛选" value={category} onChange={event=>setCategory(event.target.value)}>
-        <option value="">全部类型</option>{counts.map(row=><option key={row.type} value={row.type}>{row.name}</option>)}
-      </select>
+      <details className="mg-filter" ref={filterMenu} onKeyDown={event=>{
+        if(event.key==='Escape'&&filterMenu.current?.open){event.preventDefault();closeFilter();}
+      }}>
+        <summary ref={filterButton} aria-label="按记忆类型筛选"><ListFilter size={16}/><span>{types[category]?.name??'全部类型'}</span><ChevronDown size={15}/></summary>
+        <div className="mg-filter-options" role="group" aria-label="记忆类型">
+          {counts.map(row=><button key={row.type} type="button" aria-pressed={row.type===category}
+            onClick={()=>{setCategory(row.type);closeFilter();}}>
+            {row.color?<i style={{background:row.color}}/>:<ListFilter size={14}/>}<span>{row.name}</span><small>{row.count}</small>
+            {row.type===category&&<Check size={15} aria-hidden="true"/>}
+          </button>)}
+        </div>
+      </details>
     </div>
     {error && <div className="mg-error" role="alert">{error} <button type="button" onClick={()=>setRefresh(value=>value+1)}>重试</button></div>}
     <div className="mg-workspace">
