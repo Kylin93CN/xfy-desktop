@@ -4,6 +4,7 @@ target/
 .venv/
 .runtime/
 .tmp/
+/cloud/
 data/
 models/
 release/
