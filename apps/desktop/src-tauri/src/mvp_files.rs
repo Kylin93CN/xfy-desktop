@@ -18,7 +18,7 @@ fn animation_directory(root:&std::path::Path,value:&str)->Result<std::path::Path
     if !local_windows_path(value){return Err("动画目录必须是本机文件夹".into());}
     let directory=std::path::Path::new(value).canonicalize().map_err(|_|"动画目录不存在")?;
     if !directory.is_dir(){return Err("动画目录不存在".into());}
-    let allowed=["data/animations", "data/dsh-pet/videos"];
+    let allowed=["data/animations", "data/dsh-pet/videos", "resources/dsh-pet/videos"];
     if allowed.iter().filter_map(|path|root.join(path).canonicalize().ok()).any(|base|directory.starts_with(base)) {
         Ok(directory)
     }else{Err("只允许打开本项目的动画目录".into())}
@@ -163,8 +163,11 @@ fn pick(owner:usize,filter:Option<&str>,voice_zip:bool)->Result<Option<String>,S
         let temporary=std::env::temp_dir().canonicalize().unwrap();
         let root=temporary.join(format!("xfy-desktop-directory-test-{}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         let allowed=root.join("data/animations");let child=allowed.join("中文 (copy)");let outside=root.join("outside");let sibling=root.join("data/animations-other");
+        let bundled=root.join("resources/dsh-pet/videos/idle");
         std::fs::create_dir_all(&child).unwrap();std::fs::create_dir_all(&outside).unwrap();std::fs::create_dir_all(&sibling).unwrap();
+        std::fs::create_dir_all(&bundled).unwrap();
         assert_eq!(super::animation_directory(&root,&child.to_string_lossy()).unwrap(),child.canonicalize().unwrap());
+        assert_eq!(super::animation_directory(&root,&bundled.to_string_lossy()).unwrap(),bundled.canonicalize().unwrap());
         assert!(super::animation_directory(&root,&outside.to_string_lossy()).is_err());
         assert!(super::animation_directory(&root,&sibling.to_string_lossy()).is_err());
         assert!(super::animation_directory(&root,&allowed.join("../outside").to_string_lossy()).is_err());

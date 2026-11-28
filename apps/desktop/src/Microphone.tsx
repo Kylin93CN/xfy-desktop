@@ -4,15 +4,15 @@ import {api} from "./api";
 import type {Settings} from "./types";
 import worklet from "./voice-capture.worklet.js?url&no-inline";
 
-export default function Microphone({enabled,installed,busy,settings,awake,report,onInstall}:{enabled:boolean;installed:boolean;busy:boolean;settings:Settings;awake?:string;report:(message:string)=>void;onInstall:()=>void}) {
-  const now=useRef({busy,settings,report});now.current={busy,settings,report};
+export default function Microphone({enabled,installed,busy,settings,proactive,awake,report,onInstall}:{enabled:boolean;installed:boolean;busy:boolean;settings:Settings;proactive:boolean;awake?:string;report:(message:string)=>void;onInstall:()=>void}) {
+  const now=useRef({busy,settings,proactive,report});now.current={busy,settings,proactive,report};
   const meter=useRef<HTMLSpanElement>(null);
   const [phase,setPhase]=useState("关闭");
   useEffect(()=>{
     if(!enabled){setPhase("关闭");meter.current?.style.setProperty('--volume','0');return;}
     let closed=false,stream:MediaStream|undefined,context:AudioContext|undefined;
     let buffered:Float32Array[]=[],pre:Float32Array[]=[],quiet=0,speech=0,working=false;
-    let ready=false,noise=.002;
+    let ready=false,noise=.002,lastActivity=-Infinity;
     const clearMeter=()=>meter.current?.style.setProperty('--volume','0');
     async function send() {
       const fragments=buffered;buffered=[];speech=0;quiet=0;working=true;
@@ -58,6 +58,11 @@ export default function Microphone({enabled,installed,busy,settings,awake,report
           if(!buffered.length)buffered=[...pre];
           buffered.push(frame);
           if(above){speech++;quiet=0;}else quiet++;
+          const time=performance.now();
+          if(now.current.proactive&&above&&speech>=2&&time-lastActivity>=1500){
+            lastActivity=time;
+            void api('/asr/activity','POST').catch(()=>{});
+          }
           if((quiet>=Math.ceil(now.current.settings.silence_seconds*10)||buffered.length>=140)){
             if(speech>=2)void send();else{buffered=[];quiet=0;speech=0;}
           }

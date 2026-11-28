@@ -75,5 +75,10 @@ class Database:
     def set(self, key, value):
         self.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (key, json.dumps(value, ensure_ascii=False)))
 
+    def set_many(self, values):
+        with self.conn:
+            self.conn.executemany('INSERT OR REPLACE INTO settings VALUES(?,?)',
+                                  ((key,json.dumps(value,ensure_ascii=False)) for key,value in values.items()))
+
     def close(self):
         self.conn.close()

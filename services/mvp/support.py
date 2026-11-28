@@ -104,7 +104,7 @@ async def request_json(method, url, *, payload=None):
             return json.loads(data)
 
 
-async def check_updates(root, *, x86=False):
+async def check_updates(root, *, current=None, x86=False):
     url = setting('update_url', 'XFY_UPDATE_URL')
     if not url:
         raise ValueError('在线更新地址尚未配置。')
@@ -112,7 +112,7 @@ async def check_updates(root, *, x86=False):
         release = Release.model_validate(await request_json('GET', url))
     except (httpx.HTTPError, ValueError) as error:
         raise ValueError('无法读取在线版本，请稍后重试。') from error
-    current = app_version(root)
+    current = current or app_version(root)
     available = tuple(map(int, release.version.split('.'))) > tuple(map(int, current.split('.')))
     download = release_link(release.url)
     if x86 and available:

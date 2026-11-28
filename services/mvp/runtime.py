@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 from pathlib import Path
+import random
 import sys
 import time
 from uuid import uuid4
@@ -18,7 +19,7 @@ from .adapters import EdgeTTS
 from .breeze_tts import BreezeTTS
 from .bundles import PortableVoices, archive_voice_packages, installed_bundles
 from .dialogue import Dialogue
-from .models import Role, Settings, Voice, keyword, match_wake
+from .models import MAX_ROLE_ANIMATIONS, Role, Settings, Voice, keyword, match_wake
 from .voice_jobs import VoiceJobs
 
 
@@ -63,7 +64,9 @@ class Runtime(Dialogue):
         self.recognizing = 0
         self.proactive_due = {}
         self.proactive_idle_since = time.monotonic()
+        self.proactive_schedule_anchor = self.proactive_idle_since
         self.proactive_quiet_until = 0
+        self.proactive_speech_until = 0
         if not self.db.get('roles'):
             self.db.set('roles', [Role(id='default', wake_words=['小肥鱼','小鱼']).model_dump()])
         self.install_default_animations()
@@ -195,6 +198,29 @@ class Runtime(Dialogue):
         await self.emit('animations', {'role_id':identifier})
         await self.emit('state', self.snapshot())
         return clip
+
+    async def import_animation_pack(self, identifier, source):
+        existing = self.role_animations(identifier)['manifest']['clips']
+        additions = await asyncio.to_thread(self.animations.import_dsh_pack, source, {clip.get('sha256') for clip in existing})
+        roles=self.roles()
+        role=next((item for item in roles if item.id==identifier),None)
+        if role is None:
+            raise ValueError('目标角色已删除，请重新选择角色。')
+        known = {clip.get('sha256') for clip in self.role_animations(identifier)['manifest']['clips']}
+        additions = [clip for clip in additions if clip['sha256'] not in known]
+        if len(role.animation_ids)+len(additions)>MAX_ROLE_ANIMATIONS:
+            raise ValueError(f'每个角色最多 {MAX_ROLE_ANIMATIONS} 段动画，当前空间不足。')
+        if additions:
+            saved=self.animations.state()
+            saved['imports'].extend(additions)
+            role.animation_ids.extend(clip['id'] for clip in additions)
+            if not role.animations.get('idle'):
+                idle=next((clip for clip in additions if clip['category']=='idle'),additions[0])
+                role.animations['idle']=idle['id']
+            self.db.set_many({'animation_library':saved,'roles':[item.model_dump() for item in roles]})
+            await self.emit('animations',{'role_id':identifier})
+            await self.emit('state',self.snapshot())
+        return {'added':len(additions)}
 
     def playable_animations(self):
         library = self.animations.snapshot()
@@ -372,18 +398,21 @@ class Runtime(Dialogue):
     async def tick_proactive(self):
         instant=time.monotonic()
         schedule={role.id:role.proactive_minutes*60 for role in self.roles() if role.visible and role.proactive_enabled}
-        previous=self.proactive_due
+        inactivity_changed=self.proactive_schedule_anchor!=self.proactive_idle_since
+        self.proactive_schedule_anchor=self.proactive_idle_since
+        previous={} if inactivity_changed else self.proactive_due
         self.proactive_due={identifier:previous[identifier] if identifier in previous and previous[identifier][0]==seconds
-                            else (seconds,instant+seconds) for identifier,seconds in schedule.items()}
+                            else (seconds,instant+seconds*random.uniform(.8,1.2)) for identifier,seconds in schedule.items()}
         if (not schedule or not self.console_clients or self.paused or self.run_id or self.active_role
-                or self.recognizing or self.voice_jobs.running or self.voice_jobs.changing_packages or instant<self.proactive_quiet_until):
+                or self.recognizing or self.voice_jobs.running or self.voice_jobs.changing_packages
+                or instant<max(self.proactive_quiet_until,self.proactive_speech_until,self.proactive_idle_since+20)):
             return
         ready=[(due,identifier) for identifier,(seconds,due) in self.proactive_due.items()
-               if instant>=max(due,self.proactive_idle_since+seconds)]
+               if instant>=due]
         if not ready or not self.provider.key():
             return
         _,identifier=min(ready)
-        self.proactive_due[identifier]=(schedule[identifier],instant+schedule[identifier])
+        self.proactive_due[identifier]=(schedule[identifier],instant+schedule[identifier]*random.uniform(.8,1.2))
 
         async def operation():
             await self.frame(identifier,'thinking')
@@ -393,6 +422,30 @@ class Runtime(Dialogue):
             await self.emit('message',{'role_id':identifier,'text':text})
             await self.speak(identifier,text)
         await self.start(operation,proactive=True)
+
+    def speech_activity(self):
+        self.proactive_speech_until=time.monotonic()+3
+
+    async def start_configured_voice(self):
+        if not self.local_voice_supported:
+            return
+        packages={'breeze':'breeze','gpt_sovits':'sovits'}
+        async with self.portable.lock:
+            if self.portable.owner or self.voice_jobs.running or self.voice_jobs.changing_packages:
+                return
+            installed=self.portable.installed()
+            for role in sorted(self.roles(),key=lambda item:item.id!='default'):
+                voice=role.voice
+                engine=packages.get(voice.provider)
+                if not voice.enabled or not voice.auto_start or engine not in installed:
+                    continue
+                try:
+                    await self.portable.start(engine,(voice.custom_id or None) if engine=='sovits' else None)
+                    return
+                except (ValueError,OSError) as error:
+                    LOG.warning('Local voice auto-start failed for %s: %s',engine,type(error).__name__)
+                    await self.notice('本地语音服务自动启动失败，可在「一键安装」手动重试。')
+                    return
 
     async def chat(self, identifier, text):
         self.role(identifier)
@@ -474,6 +527,7 @@ class Runtime(Dialogue):
             return {'text':''}
         if SECRET.search(text):
             return {'text':''}
+        self.proactive_idle_since=time.monotonic()
         self.asr_history=[{'id':uid(),'text':text,'time':now()},*self.asr_history[:9]]
         await self.emit('asr', self.asr_history)
         matches=[]

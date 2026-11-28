@@ -9,7 +9,7 @@ export const edgeVoices={
 export const voiceEngines={edge:'Edge TTS（在线）',windows:'Windows 系统音色',breeze:'Breeze TTS 2',gpt_sovits:'本地 GPT-SoVITS'};
 export type VoiceEngine=keyof typeof voiceEngines;
 export const isSystemVoice=(engine:string)=>engine==='edge'||engine==='windows';
-export type Voice={provider:VoiceEngine;enabled:boolean;speed:number;temperature:number;top_p:number;top_k:number;
+export type Voice={provider:VoiceEngine;enabled:boolean;auto_start?:boolean;speed:number;temperature:number;top_p:number;top_k:number;
   edge_name:string;custom_id:string;breeze:{url:string;reference:string;prompt:string;instruction:string;[key:string]:unknown};[key:string]:unknown};
 export type Role={id:string;persona:{identity:{name:string;[key:string]:string};speaking_style?:string;[key:string]:unknown};
   wake_words:string[];visible:boolean;audio:boolean;animation_scale:number;animations:Partial<Record<Phase,string>>;

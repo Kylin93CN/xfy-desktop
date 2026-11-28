@@ -6,12 +6,13 @@ import {api} from "./api";
 type Update={current:string;latest:string;available:boolean;notes:string;url:string|null};
 type Preview={report:Record<string,unknown>;upload_available:boolean};
 
-export function UpdateCheck(){
+export function UpdateCheck({currentVersion}:{currentVersion:string|null}){
   const [checking,setChecking]=useState(false),[result,setResult]=useState<Update>();
   const [error,setError]=useState('');
   async function check(){
+    if(!currentVersion)return;
     setChecking(true);setError('');setResult(undefined);
-    try{setResult(await api<Update>('/support/update'));}
+    try{setResult(await api<Update>(`/support/update?current=${encodeURIComponent(currentVersion)}`));}
     catch(problem){setError((problem as Error).message);}
     finally{setChecking(false);}
   }
@@ -20,10 +21,10 @@ export function UpdateCheck(){
     else window.open(url,'_blank','noopener,noreferrer');
   }
   return <div className="support-update">
-    <button type="button" disabled={checking} onClick={()=>void check()}><RefreshCw size={15}/>{checking?'正在检查…':'在线检查更新'}</button>
+    <button type="button" disabled={checking||!currentVersion} onClick={()=>void check()}><RefreshCw size={15}/>{checking?'正在检查…':'在线检查更新'}</button>
     {error&&<span className="voice-warning" role="alert">{error}</span>}
     {result&&<div className="support-update-result" role="status">
-      <span>{result.available?`发现新版本 ${result.latest}`:`当前版本 ${result.current} 已是最新`}</span>
+      <span>{result.available?`发现新版本 ${result.latest}`:result.latest===result.current?'已是线上最新版本':`本机版本高于线上版本 ${result.latest}`}</span>
       {result.available&&result.notes&&<p>{result.notes}</p>}
       {result.available&&result.url&&<button type="button" onClick={()=>open(result.url!)}><ExternalLink size={15}/>打开发布页</button>}
     </div>}

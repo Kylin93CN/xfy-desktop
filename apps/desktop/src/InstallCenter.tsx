@@ -8,7 +8,7 @@ import {engineNames,useVoiceStatus,VoiceJobProgress} from './voiceStatus';
 const filters=[['all','全部'],['environment','运行环境'],['voice','语音服务'],['features','其他功能']] as const;
 type Filter=typeof filters[number][0];
 type Tone='quiet'|'ready'|'pending'|'busy';
-type Environment={python:string;bits:32|64;bundled_python:boolean;windows_voice:boolean;default_animations:number;available_defaults:number};
+type Environment={python:string;bits:32|64;bundled_python:boolean;webview2?:string|null;windows_voice:boolean;default_animations:number;available_defaults:number};
 type InstallFocus={component:'funasr'|'voice-packs'|'sovits'|'training'};
 const upstreamAnimations='https://codeload.github.com/MerZlin/dsh-pet-indesktop/zip/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e';
 const serviceStates={stopped:'已安装 · 已关闭',starting:'正在启动',running:'运行中',stopping:'正在关闭'};
@@ -25,8 +25,9 @@ function InstallRow({name,description,status,tone='quiet',icon:Icon,id,children}
   </article>;
 }
 
-export default function InstallCenter({state,connected,focus,onVoice,onSettings,onAnimations,report}:{
+export default function InstallCenter({state,connected,focus,roleId,onPackImported,onVoice,onSettings,onAnimations,report}:{
   state?:Snapshot;connected:boolean;focus?:InstallFocus;onVoice:(target?:'sovits'|'training')=>void;
+  roleId?:string;onPackImported:(identifier:string)=>void;
   onSettings:()=>void;onAnimations:()=>void;report:(message:string,error?:boolean)=>void;
 }){
   const [filter,setFilter]=useState<Filter>(focus?.component==='funasr'||focus?.component==='voice-packs'?'voice':'all');
@@ -35,6 +36,10 @@ export default function InstallCenter({state,connected,focus,onVoice,onSettings,
   const [checking,setChecking]=useState(true),[environmentError,setEnvironmentError]=useState('');
   const [installingWebview,setInstallingWebview]=useState(false);
   const [working,setWorking]=useState(''),[resetError,setResetError]=useState('');
+  const [downloadAddress,setDownloadAddress]=useState(false);
+  const [packRole,setPackRole]=useState('default'),[packFile,setPackFile]=useState<File>();
+  const [packBusy,setPackBusy]=useState(false),[packError,setPackError]=useState('');
+  const packDialog=useRef<HTMLDialogElement>(null),packInput=useRef<HTMLInputElement>(null);
   const resetDialog=useRef<HTMLDialogElement>(null);
   const checkId=useRef(0);
   const {status,statusError,refresh}=useVoiceStatus(connected);
@@ -53,9 +58,10 @@ export default function InstallCenter({state,connected,focus,onVoice,onSettings,
       connected?api<Environment>('/install/environment'):Promise.resolve(undefined),
     ]);
     if(id!==checkId.current)return;
-    setWebview(runtime.status==='fulfilled'?runtime.value:undefined);
+    const registryVersion=result.status==='fulfilled'?result.value?.webview2:undefined;
+    setWebview(runtime.status==='fulfilled'?runtime.value??registryVersion??runtime.value:registryVersion??undefined);
     setEnvironment(result.status==='fulfilled'?result.value:undefined);
-    if(runtime.status==='rejected'||result.status==='rejected')setEnvironmentError('部分环境检测失败，请重新检测。');
+    if(result.status==='rejected')setEnvironmentError('部分环境检测失败，请重新检测。');
     setChecking(false);
   },[connected,native]);
   useEffect(()=>{
@@ -99,8 +105,23 @@ export default function InstallCenter({state,connected,focus,onVoice,onSettings,
   }
 
   function openAnimationsDownload(){
-    if(native)void invoke('open_setup_resource',{resource:'animations'}).catch(error=>report(String(error)));
+    setDownloadAddress(true);
+    if(native)void api('/animations/open-download','POST').catch(()=>report('浏览器未能打开。可复制下方下载地址。'));
     else window.open(upstreamAnimations,'_blank','noopener,noreferrer');
+  }
+
+  async function importAnimationPack(){
+    if(!packFile||!connected||packBusy)return;
+    setPackBusy(true);setPackError('');
+    try{
+      const form=new FormData();form.set('file',packFile);form.set('role_id',packRole);
+      const result=await api<{added:number}>('/animations/import-pack','POST',form);
+      onPackImported(packRole);
+      packDialog.current?.close();
+      const name=state?.roles.find(role=>role.id===packRole)?.persona.identity.name??'选中的角色';
+      report(result.added?`已为「${name}」导入 ${result.added} 段动画。`:`「${name}」已有完整动画，本次无需重复导入。`,false);
+    }catch(error){setPackError((error as Error).message);}
+    finally{setPackBusy(false);}
   }
 
   function voiceActions(engine:OfflineEngine){
@@ -140,7 +161,7 @@ export default function InstallCenter({state,connected,focus,onVoice,onSettings,
       <div className="voice-service-list">
         <InstallRow icon={Monitor} name="Microsoft Edge WebView2 Runtime"
           description={webview?`版本 ${webview}`:'用于显示桌宠和控制台'}
-          status={!native?'桌面端检测':installingWebview?'安装中':checking?'检测中':webview?'已安装':webview===null?'需安装':'未知'}
+          status={!native?'桌面端检测':installingWebview?'安装中':checking?'检测中':webview?'已安装':webview===null?'需安装':'桌面端可用'}
           tone={webview&&!checking?'ready':webview===null?'pending':'quiet'}>
           {native&&webview===null&&<button type="button" className="voice-select" disabled={installingWebview||checking} onClick={()=>void installWebview()}>
             <Download size={15}/>{installingWebview?'正在安装…':'下载并安装'}
@@ -203,6 +224,11 @@ export default function InstallCenter({state,connected,focus,onVoice,onSettings,
           status={environment?(environment.default_animations>0&&environment.available_defaults===environment.default_animations?'可用':'可导入'):unknown}
           tone={environment&&environment.available_defaults>0?'ready':'quiet'}>
           <button type="button" onClick={openAnimationsDownload}><Download size={15}/>下载更多</button>
+          <button type="button" className="voice-select" disabled={!connected||!state?.roles.length} onClick={()=>{
+            setPackRole(roleId??state?.roles[0]?.id??'default');setPackError('');setPackFile(undefined);
+            if(packInput.current)packInput.current.value='';
+            packDialog.current?.showModal();
+          }}><FileArchive size={15}/>导入完整动画 ZIP</button>
           <button type="button" onClick={onAnimations}>动画资源</button>
         </InstallRow>
         <InstallRow icon={KeyRound} name="DeepSeek 对话" description="对话、人设优化和角色主动交流"
@@ -217,6 +243,7 @@ export default function InstallCenter({state,connected,focus,onVoice,onSettings,
         </InstallRow>
         <InstallRow icon={Boxes} name="聊天记录与记忆图谱" description="本机保存，支持备份导入和导出" status="内置" tone="ready"/>
       </div>
+      {downloadAddress&&<label>动画 ZIP 下载地址<input readOnly value={upstreamAnimations} onFocus={event=>event.currentTarget.select()}/></label>}
     </section>}
 
     <dialog className="permission-dialog" ref={resetDialog} aria-labelledby="voice-reset-title" onCancel={event=>{if(working)event.preventDefault();}}>
@@ -233,6 +260,22 @@ export default function InstallCenter({state,connected,focus,onVoice,onSettings,
             },setResetError);
           }}>{working?'正在备份…':'确认恢复'}</button></div>
       </div>
+    </dialog>
+    <dialog className="permission-dialog" ref={packDialog} aria-labelledby="animation-pack-title" onCancel={event=>{if(packBusy)event.preventDefault();}}>
+      <form className="stack" onSubmit={event=>{event.preventDefault();void importAnimationPack();}}>
+        <h2 id="animation-pack-title">导入完整动画 ZIP</h2>
+        <p className="muted">选择下载的原 ZIP，软件会校验并导入缺少的动画，保留已有动画和绑定。</p>
+        <label>导入到角色<select value={packRole} disabled={packBusy} onChange={event=>setPackRole(event.target.value)}>
+          {state?.roles.map(role=><option key={role.id} value={role.id}>{role.persona.identity.name}</option>)}
+        </select></label>
+        <label>完整 dsh-pet ZIP<input ref={packInput} type="file" accept=".zip" disabled={packBusy} onChange={event=>{
+          setPackFile(event.target.files?.[0]);setPackError('');
+        }}/></label>
+        {packError&&<p className="problem" role="alert">{packError}</p>}
+        {packBusy&&<p role="status">正在读取、校验和导入动画…</p>}
+        <div className="actions"><button type="button" disabled={packBusy} onClick={()=>packDialog.current?.close()}>取消</button>
+          <button className="primary" type="submit" disabled={!connected||!packFile||packBusy}>导入动画</button></div>
+      </form>
     </dialog>
   </div>;
 }

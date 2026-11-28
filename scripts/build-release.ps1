@@ -87,7 +87,7 @@ try {
 2. 启动时自动检查 WebView2。缺少时在弹窗中点「是」即可联网下载并安装。也可以双击 Check-WebView2.cmd 单独检查。
 3. $voiceHelp
 4. 默认内置待机、聆听、思考、说话、开心和拖动动画。作者署名、许可和来源见 resources/dsh-pet/ATTRIBUTION.md。
-   更多动画可从 https://codeload.github.com/MerZlin/dsh-pet-indesktop/zip/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e 下载。解压后把 assets/characters/shenshen/videos/ 中选中的 WebM 导入「动画资源」。
+   更多动画可在「一键安装 → 其他功能」下载。保留原 ZIP，点击「导入完整动画 ZIP」即可导入所选角色。
 5. 备份时请保留应用目录下的 data 文件夹。Windows 凭据管理器里的 API Key 需在新电脑上重新填写。
 "@
     Push-Location -LiteralPath $bundle

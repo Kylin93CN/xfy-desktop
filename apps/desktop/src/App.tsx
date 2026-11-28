@@ -229,7 +229,8 @@ export default function App() {
     <div className="workspace">
       <header className="top-bar"><div className="top-location"><span>桌面伙伴</span><ChevronRight size={14}/><strong>{page.title}</strong></div><div className="toolbar">
         <span className="connection" data-ready={connected}><i/>{connected?"本机已连接":"正在连接"}</span>
-        {state&&localVoice&&<Microphone enabled={micOn} installed={state.asr_installed} busy={Boolean(state.run_id)} settings={state.settings} awake={awake} report={report} onInstall={openFunAsr}/>}
+        {state&&localVoice&&<Microphone enabled={micOn} installed={state.asr_installed} busy={Boolean(state.run_id)} settings={state.settings}
+          proactive={state.roles.some(item=>item.visible&&item.proactive_enabled)} awake={awake} report={report} onInstall={openFunAsr}/>}
         {localVoice&&<button aria-pressed={mic&&microphone.allowed} disabled={!state||!microphone.ready} onClick={()=>{
           if(mic&&microphone.allowed){void api('/asr/stop','POST').catch(()=>{});setMic(false);}
           else void microphone.request().then(setMic);
@@ -259,7 +260,7 @@ export default function App() {
           }}><Plus size={16}/>新增角色</button>}</div>
         {notice&&<aside className="notice" role={notice.error?'alert':'status'} data-error={notice.error}><span>{notice.text}</span>
           <button aria-label="关闭提示" onClick={()=>setNotice(null)}><X size={16}/></button></aside>}
-        {section==='install'?<InstallCenter state={state} connected={connected} focus={destination} report={report}
+        {section==='install'?<InstallCenter state={state} connected={connected} focus={destination} roleId={role?.id} onPackImported={setSelected} report={report}
           onVoice={target=>navigate('voice',target)} onSettings={()=>navigate('settings')} onAnimations={()=>navigate('animations')}/>
         :!state||!role?<section className="card empty"><Radio size={20}/>正在连接本机服务…</section>:<>
           {section==='home'&&<HomeOverview key={role.id} role={role} clips={clips} state={state} micOn={micOn} onSelect={setSelected} onNavigate={navigate}/>}

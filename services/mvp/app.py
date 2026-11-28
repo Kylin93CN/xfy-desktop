@@ -15,7 +15,7 @@ import numpy as np
 from pydantic import Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from services.agent.animations import MAX_UPLOAD
+from services.agent.animations import DSH_DOWNLOAD_URL, MAX_DSH_PACK, MAX_UPLOAD
 from services.agent.providers.base import ProviderError, credential_get, credential_set
 from services.agent.memory.service import TYPES
 from services.agent.voice.tts import WindowsTTS
@@ -29,6 +29,23 @@ from .voice_jobs import MAX_RECORDING
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def installed_webview2_version():
+    if os.name!='nt':
+        return None
+    import winreg
+
+    path=r'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+    for hive, flags in ((winreg.HKEY_CURRENT_USER,0),(winreg.HKEY_LOCAL_MACHINE,winreg.KEY_WOW64_32KEY)):
+        try:
+            with winreg.OpenKey(hive,path,0,winreg.KEY_READ|flags) as key:
+                version, kind=winreg.QueryValueEx(key,'pv')
+            if kind==winreg.REG_SZ and version not in ('','0.0.0.0'):
+                return version
+        except OSError:
+            continue
+    return None
 
 
 class Text(StrictModel):
@@ -116,11 +133,13 @@ def create_app(root=ROOT, data=None):
     async def lifespan(app):
         app.state.loop=asyncio.get_running_loop()
         proactive=asyncio.create_task(runtime.proactive_loop())
+        voice_startup=asyncio.create_task(runtime.start_configured_voice())
         try:
             yield
         finally:
             proactive.cancel()
-            await asyncio.gather(proactive,return_exceptions=True)
+            voice_startup.cancel()
+            await asyncio.gather(proactive,voice_startup,return_exceptions=True)
             await runtime.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -172,8 +191,19 @@ def create_app(root=ROOT, data=None):
         windows_voice = await WindowsTTS().health() if os.name == 'nt' else {'available':False}
         return {'python':platform.python_version(), 'bits':struct.calcsize('P')*8,
                 'bundled_python':Path(sys.executable).resolve().parent==(runtime.root/'runtime').resolve(),
+                'webview2':installed_webview2_version(),
                 'windows_voice':windows_voice['available'], 'default_animations':len(defaults),
                 'available_defaults':len(defaults & available)}
+
+    @app.post('/v1/animations/open-download')
+    async def open_animation_download():
+        if os.name!='nt':
+            raise ValueError('请复制下载地址，在浏览器打开。')
+        try:
+            await asyncio.to_thread(os.startfile,DSH_DOWNLOAD_URL)
+        except OSError as error:
+            raise ValueError('默认浏览器未能打开，请复制下载地址。') from error
+        return {'ok':True}
 
     @app.websocket('/v1/events')
     async def events(socket:WebSocket, role_id:str=''):
@@ -251,8 +281,8 @@ def create_app(root=ROOT, data=None):
         return runtime.snapshot()
 
     @app.get('/v1/support/update')
-    async def check_updates():
-        return await support.check_updates(runtime.root, x86=not runtime.local_voice_supported)
+    async def check_updates(current:str|None=Query(default=None,pattern=r'^\d{1,6}\.\d{1,6}\.\d{1,6}$')):
+        return await support.check_updates(runtime.root, current=current, x86=not runtime.local_voice_supported)
 
     @app.get('/v1/support/diagnostics')
     async def preview_diagnostics():
@@ -341,6 +371,12 @@ def create_app(root=ROOT, data=None):
     async def stop_asr():
         await runtime.end_listening()
         await asyncio.to_thread(runtime.asr.close)
+        return {'ok':True}
+
+    @app.post('/v1/asr/activity')
+    async def asr_activity():
+        runtime.require_local_voice()
+        runtime.speech_activity()
         return {'ok':True}
 
     @app.put('/v1/asr/conversation/{role_id}')
@@ -445,6 +481,12 @@ def create_app(root=ROOT, data=None):
     async def upload_clip(file:UploadFile=File(...),role_id:str=Form('default'),label:str=Form(''),
                           category:str=Form('ungrouped',max_length=100)):
         return await runtime.import_animation(role_id,await file.read(MAX_UPLOAD+1),file.filename or '',label,category)
+
+    @app.post('/v1/animations/import-pack')
+    async def upload_animation_pack(file:UploadFile=File(...),role_id:str=Form('default')):
+        if Path(file.filename or '').suffix.lower()!='.zip' or file.size is not None and file.size>MAX_DSH_PACK:
+            raise ValueError('请选择 256 MB 以内的完整 dsh-pet 动画 ZIP。')
+        return await runtime.import_animation_pack(role_id,file.file)
 
     @app.post('/v1/animations/import-local')
     async def import_clip(body:LocalClip):

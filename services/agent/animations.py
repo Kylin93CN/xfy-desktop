@@ -3,10 +3,14 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
+from zipfile import BadZipFile, ZipFile
 
 
 MAX_UPLOAD = 64 * 1024 * 1024
+MAX_DSH_PACK = 256 * 1024 * 1024
+DSH_DOWNLOAD_URL = 'https://codeload.github.com/MerZlin/dsh-pet-indesktop/zip/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e'
 
 
 class AnimationLibrary:
@@ -18,10 +22,12 @@ class AnimationLibrary:
         self.bundled_dsh = Path(root) / 'resources/dsh-pet'
         self.db = db
 
+    def dsh_manifest(self):
+        return json.loads((self.assets / 'upstream-shenshen/manifest.json').read_text(encoding='utf-8'))
+
     def dsh_clips(self):
-        manifest = json.loads((self.assets / 'upstream-shenshen/manifest.json').read_text(encoding='utf-8'))
         clips = []
-        for clip in manifest['clips']:
+        for clip in self.dsh_manifest()['clips']:
             try:
                 self.dsh_source(clip['file'])
             except ValueError:
@@ -36,7 +42,7 @@ class AnimationLibrary:
         return json.loads((self.assets / 'animation-config.json').read_text(encoding='utf-8'))
 
     def snapshot(self):
-        manifest = json.loads((self.assets / 'upstream-shenshen/manifest.json').read_text(encoding='utf-8'))
+        manifest = self.dsh_manifest()
         manifest['clips'] = self.dsh_clips()
         config = self.config()
         saved = self.state()
@@ -171,3 +177,51 @@ class AnimationLibrary:
         except Exception:
             (self.uploads / Path(clip['file']).name).unlink(missing_ok=True)
             raise
+
+    def import_dsh_pack(self, source, existing_hashes):
+        source.seek(0, 2)
+        if source.tell() > MAX_DSH_PACK:
+            raise ValueError('完整动画 ZIP 不能超过 256 MB。')
+        source.seek(0)
+        expected = {clip['file']:clip for clip in self.dsh_manifest()['clips']}
+        if not expected:
+            raise ValueError('当前程序的动画清单不可用。')
+        self.uploads.mkdir(parents=True, exist_ok=True)
+        additions = []
+        try:
+            with ZipFile(source) as archive, TemporaryDirectory(prefix='.dsh-import-',dir=self.uploads) as staging:
+                members = {}
+                for entry in archive.infolist():
+                    name = entry.filename.split('/assets/characters/shenshen/',1)[-1].removeprefix('assets/characters/shenshen/')
+                    if name not in expected:
+                        continue
+                    if name in members or not 0 < entry.file_size <= MAX_UPLOAD:
+                        raise ValueError('动画 ZIP 中有重复或无效的文件。')
+                    members[name] = entry
+                if set(members) != set(expected) or sum(entry.file_size for entry in members.values()) > MAX_DSH_PACK:
+                    raise ValueError('动画 ZIP 不完整，请重新下载页面提供的完整动画包。')
+
+                for name, clip in expected.items():
+                    payload = archive.read(members[name])
+                    digest = clip['sha256']
+                    if hashlib.sha256(payload).hexdigest() != digest:
+                        raise ValueError(f'动画校验未通过：{clip["label"]}。请重新下载完整 ZIP。')
+                    if digest in existing_hashes:
+                        continue
+                    existing_hashes.add(digest)
+                    filename=f'dsh-{digest}.webm'
+                    (Path(staging)/filename).write_bytes(payload)
+                    additions.append({**clip, 'id':'custom/'+uuid4().hex, 'file':'videos/custom/'+filename, 'enabled':True})
+
+                # Publish only after every member has been verified. Files use content-based names for safe retries.
+                for clip in additions:
+                    filename=Path(clip['file']).name
+                    target=self.uploads/filename
+                    if target.is_file() and not target.is_symlink():
+                        with target.open('rb') as installed:
+                            if hashlib.file_digest(installed,'sha256').hexdigest()==clip['sha256']:
+                                continue
+                    (Path(staging)/filename).replace(target)
+        except (BadZipFile, OSError, RuntimeError, NotImplementedError) as error:
+            raise ValueError('无法读取或解压动画 ZIP，请检查文件和可用磁盘空间。') from error
+        return additions

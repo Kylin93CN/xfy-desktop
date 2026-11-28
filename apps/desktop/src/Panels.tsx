@@ -79,10 +79,10 @@ export function Roles({role,localVoice,clips,report,onSelect}:{role:Role;localVo
       <h3>主动交流</h3>
       <label className="check"><input type="checkbox" checked={draft.proactive_enabled}
         onChange={event=>edit({proactive_enabled:event.target.checked})}/>空闲时主动开口</label>
-      {draft.proactive_enabled&&<><label>主动交流间隔（分钟）<input type="number" min={1} max={240} step={1}
+      {draft.proactive_enabled&&<><label>平均开口间隔（分钟）<input type="number" min={1} max={240} step={1}
         value={Number.isFinite(draft.proactive_minutes)?draft.proactive_minutes:''}
         onChange={event=>edit({proactive_minutes:event.target.valueAsNumber})}/></label>
-        <p className="muted">角色显示在桌面、对话空闲时才会开口。需要已配置的 DeepSeek。</p></>}
+        <p className="muted">间隔在设定值上下浮动 20%。说话或对话期间会顺延。需要已配置的 DeepSeek。</p></>}
     </section>
     <section className="panel"><h2>角色声音</h2>
       <div className="form-grid"><label>声音引擎<select value={voice.provider} onChange={event=>edit({voice:{...voice,provider:event.target.value as VoiceEngine}})}>
@@ -97,6 +97,9 @@ export function Roles({role,localVoice,clips,report,onSelect}:{role:Role;localVo
       <div className="form-grid"><label className="check"><input type="checkbox" checked={voice.enabled}
         onChange={event=>edit({voice:{...voice,enabled:event.target.checked}})}/>语音回复</label><label>语速<input type="number" min={.55} max={1.6} step={.05}
         value={voice.speed} onChange={event=>edit({voice:{...voice,speed:event.target.valueAsNumber}})}/></label></div>
+      {!isSystemVoice(voice.provider)&&<><label className="check"><input type="checkbox" checked={Boolean(voice.auto_start)}
+        onChange={event=>edit({voice:{...voice,auto_start:event.target.checked}})}/>随桌宠自动启动本地语音服务</label>
+        <p className="muted">保存后下次启动桌宠时生效。多个角色设置时，优先加载主角色的音色。</p></>}
     </section>
     <section className="panel role-animation-panel"><h2>状态动画</h2><div className="form-grid">{Object.entries(phases).map(([phase,label])=><label key={phase}>{label}
       <select value={draft.animations[phase as Phase]??''} onChange={event=>{
@@ -182,7 +185,8 @@ export function Animations({role,clips,categories,report,refresh}:{role:Role;cli
   const filtered=clips.filter(clip=>(!filter||clip.category===filter)&&clip.label.toLowerCase().includes(search.trim().toLowerCase()));
   const categoryOptions=Object.entries(categories).map(([id,name])=><option key={id} value={id}>{name}</option>);
   return <section className="panel">
-    <div className="section-head"><h2>{role.persona.identity.name}的动画</h2><button className="secondary" onClick={()=>void reveal()} disabled={!isTauri()}><FolderOpen size={16}/>打开目录</button></div>
+    <div className="section-head"><h2>{role.persona.identity.name}的动画</h2><button className="secondary" onClick={()=>void reveal()} disabled={!isTauri()}><FolderOpen size={16}/>打开导入目录</button></div>
+    <p className="muted">导入目录用于保存已导入的文件。添加新动画时，请拖入下方区域或选择文件。</p>
     <button className="drop-area" disabled={loading} onClick={()=>input.current?.click()} onDragOver={event=>event.preventDefault()}
       onDrop={event=>{event.preventDefault();void importFiles(event.dataTransfer.files);}}><Upload size={20}/>{loading?'正在导入':'拖入 WebM 或 MP4，或选择文件'}</button>
     <input type="file" hidden ref={input} accept=".webm,.mp4" multiple onChange={event=>{if(event.target.files)void importFiles(event.target.files);event.target.value='';}}/>
@@ -298,13 +302,13 @@ export function Preferences({state,report}:{state:Snapshot;report:Report}){
 }
 
 export function About({report}:{report:Report}){
-  const [appVersion,setAppVersion]=useState(packageVersion);
-  useEffect(()=>{if(isTauri())void getVersion().then(setAppVersion).catch(()=>{});},[]);
+  const [appVersion,setAppVersion]=useState<string|null>(()=>isTauri()?null:packageVersion);
+  useEffect(()=>{if(isTauri())void getVersion().then(setAppVersion).catch(()=>setAppVersion(packageVersion));},[]);
   return <section className="panel about-panel" aria-labelledby="about-title">
     <h2 id="about-title">关于小肥鱼</h2>
     <dl>
-      <div><dt>当前版本</dt><dd>{appVersion}</dd></div>
-      <div><dt>在线更新</dt><dd><UpdateCheck/></dd></div>
+      <div><dt>当前版本</dt><dd>{appVersion??'正在读取…'}</dd></div>
+      <div><dt>在线更新</dt><dd><UpdateCheck currentVersion={appVersion}/></dd></div>
       <div><dt>抖音主页</dt><dd><CreatorProfileLink report={report}/></dd></div>
     </dl>
   </section>;

@@ -40,6 +40,7 @@ class BreezeVoice(StrictModel):
 
 class Voice(SovitsSampling):
     enabled:bool=True
+    auto_start:bool=False
     provider:VoiceEngine='edge'
     breeze:BreezeVoice=Field(default_factory=BreezeVoice)
     edge_name:EdgeVoiceName='zh-CN-XiaoyiNeural'
@@ -78,6 +79,9 @@ class IdleAnimation(StrictModel):
     weight:int=Field(default=1,ge=0,le=100,strict=True)
 
 
+MAX_ROLE_ANIMATIONS = 512
+
+
 class Role(StrictModel):
     id:str=Field(pattern=r'^(default|[a-f0-9]{32})$')
     persona:Persona=Field(default_factory=Persona)
@@ -86,7 +90,7 @@ class Role(StrictModel):
     proactive_enabled:bool=False
     proactive_minutes:int=Field(default=30,ge=1,le=240,strict=True)
     animations:dict[str,str]=Field(default_factory=dict,max_length=len(ROLE_ANIMATION_STATES))
-    animation_ids:list[str]=Field(default_factory=list,max_length=512)
+    animation_ids:list[str]=Field(default_factory=list,max_length=MAX_ROLE_ANIMATIONS)
     idle_animations:list[IdleAnimation]=Field(default_factory=list,max_length=64)
     voice:Voice=Field(default_factory=Voice)
     audio:bool=False

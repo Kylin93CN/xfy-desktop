@@ -1,4 +1,5 @@
 import hashlib
+import io
 import json
 import os
 import tempfile
@@ -13,7 +14,7 @@ from fastapi.testclient import TestClient
 from httpx import Response
 import numpy as np
 
-from services.agent.animations import AnimationLibrary
+from services.agent.animations import AnimationLibrary, DSH_DOWNLOAD_URL
 from services.mvp.app import create_app
 from services.mvp.bundles import ASR_FILES, TTS_FILES, CancelledImport, activate_bundle, install_archive
 from services.mvp.models import Settings, Voice
@@ -34,7 +35,59 @@ class OfflineImportTests(unittest.TestCase):
                 self.assertEqual(environment['windows_voice'],os.name=='nt')
                 self.assertEqual(environment['default_animations'],2)
                 self.assertEqual(environment['available_defaults'],1)
-                self.assertEqual(set(environment),{'python','bits','bundled_python','windows_voice','default_animations','available_defaults'})
+                self.assertEqual(set(environment),{'python','bits','bundled_python','webview2','windows_voice','default_animations','available_defaults'})
+                if os.name=='nt':
+                    with patch('services.mvp.app.os.startfile') as open_browser:
+                        self.assertEqual(client.post('/v1/animations/open-download').status_code,200)
+                        open_browser.assert_called_once_with(DSH_DOWNLOAD_URL)
+
+    def test_complete_animation_pack_only_adds_verified_missing_clips_to_the_target_role(self):
+        clip={'id':'idle/example','file':'videos/idle/示例.webm','category':'idle','label':'示例',
+              'sha256':hashlib.sha256(b'original').hexdigest()}
+        def archive(payload):
+            result=io.BytesIO()
+            with ZipFile(result,'w') as zip_file:
+                zip_file.writestr('upstream/assets/characters/shenshen/'+clip['file'],payload)
+                zip_file.writestr('upstream/unrelated.txt',b'ignored')
+            return result.getvalue()
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            runtime=app.state.runtime
+            with patch.object(runtime.animations,'dsh_manifest',side_effect=lambda:{'clips':[clip.copy()]}), TestClient(app) as client:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                role=client.post('/v1/roles',json={'name':'测试角色'}).json()
+                def upload(payload):
+                    return client.post('/v1/animations/import-pack',data={'role_id':role['id']},
+                                       files={'file':('dsh.zip',archive(payload),'application/zip')})
+                self.assertEqual(upload(b'tampered').status_code,400)
+                self.assertEqual(list(runtime.animations.uploads.glob('*.webm')),[])
+                self.assertEqual(upload(b'original').json(),{'added':1})
+                self.assertEqual(upload(b'original').json(),{'added':0})
+                added=client.get('/v1/animations',params={'role_id':role['id']}).json()['manifest']['clips']
+                self.assertEqual([item['category'] for item in added],['idle'])
+                self.assertEqual(runtime.role(role['id']).animations['idle'],added[0]['id'])
+                self.assertNotIn(added[0]['id'],runtime.role('default').animation_ids)
+                self.assertEqual(runtime.animations.source(added[0]['id']).read_bytes(),b'original')
+
+    def test_offline_voice_autostarts_only_when_enabled_and_prioritizes_main_role(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            runtime=app.state.runtime
+            primary=runtime.role('default')
+            peer=primary.model_copy(deep=True,update={'id':'c'*32})
+            primary.voice=Voice(provider='gpt_sovits',auto_start=True)
+            peer.voice=Voice(provider='breeze',auto_start=True)
+            runtime.set_roles([peer,primary])
+            with patch.object(runtime.portable,'installed',return_value={'breeze':{},'sovits':{}}), \
+                patch.object(runtime.portable,'start',new_callable=AsyncMock) as start, TestClient(app) as client:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                start.assert_awaited_once_with('sovits',None)
+                start.reset_mock()
+                primary.voice.auto_start=False
+                peer.voice.enabled=False
+                runtime.set_roles([peer,primary])
+                client.portal.call(runtime.start_configured_voice)
+                start.assert_not_awaited()
 
     def test_bundled_animations_are_available_to_fresh_installations(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -205,8 +258,9 @@ class DesktopApiTests(unittest.TestCase):
                     'Dialogue failed [XFY_DIAGNOSTIC=DIALOGUE_AUTH]\n'
                     'api_key=never-upload-this\n[XFY_DIAGNOSTIC=PRIVATE_TAG]')), TestClient(app) as client:
                 client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
-                version=client.get('/v1/support/update').json()
+                version=client.get('/v1/support/update?current=0.1.0').json()
                 self.assertTrue(version['available'])
+                self.assertEqual(version['current'],'0.1.0')
                 self.assertIsNone(version['url'])
                 preview=client.get('/v1/support/diagnostics').json()
                 self.assertTrue(preview['upload_available'])
@@ -525,17 +579,22 @@ class DesktopApiTests(unittest.TestCase):
                 self.assertFalse(role['proactive_enabled'])
                 self.assertEqual(client.put('/v1/roles',json={**role,'proactive_enabled':True,'proactive_minutes':0}).status_code,422)
                 client.put('/v1/roles',json={**role,'proactive_enabled':True,'proactive_minutes':1})
-                with client.websocket_connect('/v1/events') as socket:
-                    socket.receive_json()
+                runtime.console_clients=1
+                with patch('services.mvp.runtime.random.uniform',return_value=.8):
                     client.portal.call(runtime.tick_proactive)
-                    generate.assert_not_called()
-                    self.assertGreater(runtime.proactive_due['default'][1]-time.monotonic(),50)
-                    runtime.proactive_due['default']=(60,time.monotonic()-1)
+                    self.assertGreater(runtime.proactive_due['default'][1]-time.monotonic(),47)
+                    self.assertLess(runtime.proactive_due['default'][1]-time.monotonic(),49)
                     runtime.proactive_idle_since=time.monotonic()-61
+                    runtime.proactive_schedule_anchor=runtime.proactive_idle_since
+                    runtime.proactive_due['default']=(60,time.monotonic()-1)
                     runtime.paused=True
                     client.portal.call(runtime.tick_proactive)
                     generate.assert_not_called()
                     runtime.paused=False
+                    client.portal.call(runtime.speech_activity)
+                    client.portal.call(runtime.tick_proactive)
+                    generate.assert_not_called()
+                    runtime.proactive_speech_until=0
                     client.portal.call(runtime.tick_proactive)
                     self.assertEqual(client.get('/v1/history/default').json(),[{'role':'assistant','content':'今天有什么新鲜事？'}])
                     self.assertTrue(generate.await_args.kwargs['proactive'])
