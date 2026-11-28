@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {FileArchive,Mic,Play,Square} from "lucide-react";
 import {api} from "./api";
-import {edgeVoices,type Role,type VoiceStatus} from "./types";
+import {edgeVoices,voiceEngines,type Role,type VoiceEngine,type VoiceStatus} from "./types";
 
 const engineNames={breeze:"Breeze TTS 2",sovits:"GPT-SoVITS V2"};
 const initial:VoiceStatus={engines:{},voices:[],job:null,running:null};
@@ -11,7 +11,7 @@ const engineState={stopped:'已关闭',starting:'正在启动',running:'运行�
 export default function VoiceCenter({role,onRecording,onApply,report,requestMicrophone}:{role:Role;onRecording:(recording:boolean)=>void;requestMicrophone:()=>Promise<boolean>;
   onApply:(voice:string)=>Promise<void>;report:(message:string)=>void}) {
   const [status,setStatus]=useState(initial),[working,setWorking]=useState(false),[previewing,setPreviewing]=useState(false);
-  const [preview,setPreview]=useState(""),[engine,setEngine]=useState("edge"),[line,setLine]=useState("你好，我是陪在你身边的小肥鱼。");
+  const [preview,setPreview]=useState(""),[engine,setEngine]=useState<VoiceEngine>(role.voice.provider),[line,setLine]=useState("你好，我是陪在你身边的小肥鱼。");
   const [edgeName,setEdgeName]=useState(role.voice.edge_name);
   const [pendingService,setPendingService]=useState<{id:string;enabled:boolean}|null>(null);
   const [file,setFile]=useState<File|null>(null),[name,setName]=useState(""),[transcript,setTranscript]=useState(""),[recording,setRecording]=useState(false);
@@ -143,9 +143,8 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
     </section>
     <section className="panel">
       <div className="section-head"><h2>试听</h2><span className="muted">{role.persona.identity.name}</span></div>
-      <div className="form-grid"><label>合成引擎<select value={engine} onChange={event=>setEngine(event.target.value)}>
-        <option value="edge">Edge TTS（在线）</option><option value="auto">自动选择离线引擎</option><option value="windows">Windows 系统音色</option><option value="breeze">Breeze TTS 2</option><option value="gpt_sovits">GPT-SoVITS V2</option>
-        {role.voice.remote_url&&<option value="remote_gpt_sovits">远端 GPT-SoVITS</option>}
+      <div className="form-grid"><label>合成引擎<select value={engine} onChange={event=>setEngine(event.target.value as VoiceEngine)}>
+        {Object.entries(voiceEngines).map(([value,label])=><option key={value} value={value}>{label}</option>)}
       </select></label>{engine==='edge'&&<label>试听音色<select value={edgeName} onChange={event=>setEdgeName(event.target.value)}>
         {Object.entries(edgeVoices).map(([value,label])=><option key={value} value={value}>{label}</option>)}
       </select></label>}</div>

@@ -16,7 +16,7 @@ from services.agent.animations import MAX_UPLOAD
 from services.agent.providers.base import credential_get, credential_set
 from services.agent.memory.service import TYPES
 from .memory_graph import memory_graph
-from .models import EdgeVoiceName, Role, Settings, StrictModel
+from .models import EdgeVoiceName, Role, Settings, StrictModel, VoiceEngine
 from .persona_skill import optimize_persona
 from .runtime import Runtime
 from .voice_jobs import MAX_RECORDING
@@ -31,7 +31,7 @@ class Text(StrictModel):
 
 
 class VoicePreview(Text):
-    engine: Literal['auto','windows','edge','breeze','gpt_sovits','remote_gpt_sovits'] | None = None
+    engine: VoiceEngine | None = None
     edge_name: EdgeVoiceName | None = None
 
 

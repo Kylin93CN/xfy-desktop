@@ -167,6 +167,8 @@ class PortableVoices:
         for file in sorted(voices.glob('*/voice.json')):
             entry = read_json(file, None)
             if entry and entry.get('id') == file.parent.name and entry.get('state') == 'ready':
+                if entry.get('name')=='可莉 · 训练验证':
+                    entry['name']='可莉（自训练）'
                 result.append(entry)
         return result
 

@@ -58,10 +58,11 @@ function mist(x:number,y:number) {
 }
 
 // Cache the expensive cloud texture in its own canvas, independent of camera movement.
-export function paintStarfield(canvas:HTMLCanvasElement) {
+export function paintStarfield(canvas:HTMLCanvasElement,theme:'light'|'dark') {
   const ctx=canvas.getContext("2d");
   if(!ctx) return;
   const {width,height}=canvas;
+  const light=theme==='light';
   const pixels=ctx.createImageData(width,height);
   for(let row=0;row<height;row++) {
     const y=row/height*2-1;
@@ -77,9 +78,9 @@ export function paintStarfield(canvas:HTMLCanvasElement) {
       const ember=Math.exp(-10*(band-.24+.44*(grain-.5))**2-3.1*(x-.23)**2)*Math.max(0,grain-.46)*1.35;
       const shadow=1-.62*Math.exp(-52*(band-.08+(noise(x*5+48,y*3+21)-.5)*.34)**2);
       const offset=(row*width+col)*4;
-      pixels.data[offset]=5+shadow*(blue*45+violet*125+ember*170);
-      pixels.data[offset+1]=7+shadow*(blue*85+violet*27+ember*55);
-      pixels.data[offset+2]=19+shadow*(blue*139+violet*160+ember*118);
+      pixels.data[offset]=light?237-shadow*(blue*58+violet*24+ember*5):5+shadow*(blue*45+violet*125+ember*170);
+      pixels.data[offset+1]=light?241-shadow*(blue*37+violet*50+ember*18):7+shadow*(blue*85+violet*27+ember*55);
+      pixels.data[offset+2]=light?254-shadow*(blue*16+violet*23+ember*26):19+shadow*(blue*139+violet*160+ember*118);
       pixels.data[offset+3]=255;
     }
   }
@@ -92,7 +93,8 @@ export function paintStarfield(canvas:HTMLCanvasElement) {
     const strength=next()**4;
     const radius=.22+strength*(index%19===0?1.7:.65);
     const warm=next()>.75;
-    ctx.fillStyle=warm?`rgba(255,183,218,${.08+.69*strength})`:`rgba(187,216,255,${.08+.74*strength})`;
+    ctx.fillStyle=light?(warm?`rgba(151,104,160,${.07+.48*strength})`:`rgba(75,111,186,${.07+.52*strength})`)
+      :(warm?`rgba(255,183,218,${.08+.69*strength})`:`rgba(187,216,255,${.08+.74*strength})`);
     ctx.beginPath();ctx.arc(x,y,radius,0,turn);ctx.fill();
     if(radius>1.15) {
       const glow=ctx.createRadialGradient(x,y,0,x,y,9);

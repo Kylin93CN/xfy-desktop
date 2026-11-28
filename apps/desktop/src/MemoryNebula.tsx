@@ -1,5 +1,6 @@
 import {useEffect,useMemo,useRef,useState,type CSSProperties,type PointerEvent,type ReactNode} from "react";
 import {Focus, Minus, Plus} from "lucide-react";
+import type {Theme} from "./appearance";
 import {fibers,homeView,origin,paintStarfield,projector,sparks,type Projected,type Vector} from "./memory-nebula-field";
 
 export type NebulaHub = {type:string;name:string;color:string;point:Vector};
@@ -30,7 +31,7 @@ function routesFor(hubs:NebulaHub[],nodes:NebulaNode[],active:ReadonlySet<string
 }
 
 function paintNetwork(ctx:CanvasRenderingContext2D,width:number,height:number,
-                      project:ReturnType<typeof projector>,routes:Route[],hubs:NebulaHub[],pulse:number) {
+                      project:ReturnType<typeof projector>,routes:Route[],hubs:NebulaHub[],pulse:number,theme:Theme) {
   ctx.clearRect(0,0,width,height);
   const trace=(points:Vector[])=>{
     ctx.beginPath();
@@ -48,9 +49,10 @@ function paintNetwork(ctx:CanvasRenderingContext2D,width:number,height:number,
     ctx.globalAlpha=alpha;ctx.fillStyle=haze;ctx.fillRect(x-radius,y-radius,radius*2,radius*2);
     ctx.globalAlpha=1;
   }
-  ctx.globalCompositeOperation="screen";
+  const light=theme==='light';
+  ctx.globalCompositeOperation=light?'multiply':'screen';
   const span=Math.min(width,height);
-  glow(project(origin),span*.4,"#5145c9",.31);
+  glow(project(origin),span*.4,light?'#8b91e2':'#5145c9',light?.20:.31);
   glow(project(origin),span*.15,"#aca1ff",.32);
   for(const hub of hubs) glow(project(hub.point),span*.23,hub.color,.145);
 
@@ -64,7 +66,7 @@ function paintNetwork(ctx:CanvasRenderingContext2D,width:number,height:number,
     const {x,y,depth}=project(spark);
     const size=(.47+spark.light*1.38)*(1+.35*depth);
     ctx.globalAlpha=(.10+spark.light*.72)*(1+.31*depth);
-    ctx.fillStyle=depth<-.15?"#9a8df7":depth>.15?"#a5e9ff":"#e1b8ff";
+    ctx.fillStyle=light?(depth<-.15?'#9b90df':depth>.15?'#6eaacb':'#ad8dd2'):(depth<-.15?'#9a8df7':depth>.15?'#a5e9ff':'#e1b8ff');
     ctx.fillRect(x*width,y*height,size,size);
   }
   ctx.globalAlpha=1;
@@ -98,9 +100,9 @@ function paintNetwork(ctx:CanvasRenderingContext2D,width:number,height:number,
   ctx.globalCompositeOperation="source-over";
 }
 
-export default function MemoryNebula({hubs,nodes,active,recall,selected,onSelect,children}:{
+export default function MemoryNebula({hubs,nodes,active,recall,selected,onSelect,children,theme}:{
   hubs:NebulaHub[];nodes:NebulaNode[];active:ReadonlySet<string>;recall:Recall|null;
-  selected:string;onSelect:(id:string)=>void;children?:ReactNode;
+  selected:string;onSelect:(id:string)=>void;children?:ReactNode;theme:Theme;
 }) {
   const scene=useRef<HTMLDivElement>(null);
   const background=useRef<HTMLCanvasElement>(null);
@@ -114,9 +116,9 @@ export default function MemoryNebula({hubs,nodes,active,recall,selected,onSelect
   const project=useMemo(()=>projector(view),[view]);
   const routes=useMemo(()=>routesFor(hubs,nodes,active),[hubs,nodes,active]);
   useEffect(()=>()=>cancelAnimationFrame(movement.current.frame),[]);
+  useEffect(()=>{if(background.current)paintStarfield(background.current,theme);},[theme]);
 
   useEffect(()=>{
-    if(background.current) paintStarfield(background.current);
     const element=scene.current;
     if(!element) return;
     const observer=new ResizeObserver(([entry])=>{
@@ -142,12 +144,12 @@ export default function MemoryNebula({hubs,nodes,active,recall,selected,onSelect
     const render=()=>{
       const age=(Date.now()-start)/2100;
       const animate=!quiet.matches && active.size>0 && age>=0 && age<1;
-      paintNetwork(ctx,width,height,project,routes,hubs,animate?age:0);
+      paintNetwork(ctx,width,height,project,routes,hubs,animate?age:0,theme);
       if(animate) frame=requestAnimationFrame(render);
     };
     render();
     return ()=>cancelAnimationFrame(frame);
-  },[size,project,routes,hubs,active,recall]);
+  },[size,project,routes,hubs,active,recall,theme]);
 
   function rotate(x:number,y:number) {
     setView(value=>({...value,yaw:(value.yaw+x)%fullTurn,pitch:(value.pitch+y)%fullTurn}));

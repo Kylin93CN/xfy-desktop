@@ -19,7 +19,7 @@ class ASRManager:
 
     def words(self):
         config=self.db.get('voice_config',{})
-        values=config.get('asr_hotwords',[])+config.get('wake_words',['小肥鱼','小鱼'])+list(self.context_words())
+        values=config.get('wake_words',['小肥鱼','小鱼'])+config.get('asr_hotwords',[])+list(self.context_words())
         return list(dict.fromkeys(w for w in values if isinstance(w,str) and 1<=len(w)<=30))[:64]
 
     def prepare(self,generation=None):

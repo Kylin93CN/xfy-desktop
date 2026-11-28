@@ -75,6 +75,38 @@ class DesktopApiTests(unittest.TestCase):
             self.assertEqual(snapshot['frames'][other['id']]['phase'],'listening')
             self.assertIsNone(client.put(path+other['id'],json={'enabled':False}).json()['role_id'])
 
+    def test_asr_alias_wakes_role_and_voice_choices_use_local_defaults(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            asr=app.state.runtime.asr
+            with TestClient(app) as client, patch.object(asr,'transcribe') as transcribe:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                for spoken,wakes in (('我想起了小飞鱼游过海。',False),('喂，小·飞鱼。',True)):
+                    transcribe.return_value={'text':spoken}
+                    result=client.post('/v1/asr',content=bytes(6400)).json()
+                    self.assertEqual(result['listening'],wakes)
+                self.assertEqual(result['text'],'')
+                state=client.get('/v1/state').json()
+                self.assertEqual(state['active_role'],'default')
+                self.assertEqual(state['frames']['default']['phase'],'listening')
+                for engine in ('remote_gpt_sovits','auto'):
+                    self.assertEqual(client.post('/v1/tts/preview',json={'engine':engine,'text':'你好'}).status_code,422)
+                role=state['roles'][0]
+                role['voice']['provider']='auto'
+                self.assertEqual(client.put('/v1/roles',json=role).json()['voice']['provider'],'edge')
+
+    def test_schedule_persists_for_console_and_pet(self):
+        with tempfile.TemporaryDirectory() as temporary, TestClient(create_app(data=temporary)) as client:
+            client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+            state=client.get('/v1/state').json()
+            settings=state['settings']
+            settings['appearance']={'mode':'schedule','dark_from':'19:30','dark_until':'06:15'}
+            self.assertEqual(client.put('/v1/settings',json=settings).status_code,200)
+            with client.websocket_connect('/v1/events?role_id=default') as socket:
+                self.assertEqual(socket.receive_json()['payload']['appearance'],settings['appearance'])
+            settings['appearance']['dark_until']='19:30'
+            self.assertEqual(client.put('/v1/settings',json=settings).status_code,422)
+
     def test_persona_skill_returns_a_draft_without_saving(self):
         with tempfile.TemporaryDirectory() as temporary:
             app=create_app(data=temporary)

@@ -1,11 +1,12 @@
 import {useEffect,useRef,useState} from "react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {getCurrentWindow} from "@tauri-apps/api/window";
-import {FolderOpen,Sparkles,Upload} from "lucide-react";
+import {Clock3,FolderOpen,Moon,Sparkles,Sun,Upload} from "lucide-react";
 import {api} from "./api";
+import type {Appearance} from "./appearance";
 import CommaListInput from "./CommaListInput";
 import LocalPathInput from "./LocalPathInput";
-import {animationUrl,edgeVoices,phases,type Clip,type Phase,type Role,type Settings,type Snapshot,type VoiceStatus} from "./types";
+import {animationUrl,edgeVoices,phases,voiceEngines,type Clip,type Phase,type Role,type Settings,type Snapshot,type VoiceEngine,type VoiceStatus} from "./types";
 
 type Report=(message:string,error?:boolean)=>void;
 
@@ -55,7 +56,7 @@ export function Roles({role,clips,report,onSelect}:{role:Role;clips:Clip[];repor
     finally{setOptimizing(false);}
   }
   const voice=draft.voice;
-  return <fieldset className="role-fields stack" disabled={busy}>
+  return <fieldset className="role-fields roles-layout" disabled={busy}>
     <section className="panel">
       <div className="section-head"><h2>角色档案</h2><button disabled={!dirty||busy} onClick={()=>void save()}>保存角色</button></div>
       <div className="form-grid"><label>名字<input value={draft.persona.identity.name} onChange={event=>edit({persona:{...draft.persona,
@@ -74,15 +75,12 @@ export function Roles({role,clips,report,onSelect}:{role:Role;clips:Clip[];repor
           onChange={event=>edit({animation_scale:event.target.valueAsNumber})}/></label></div>
     </section>
     <section className="panel"><h2>角色声音</h2>
-      <div className="form-grid"><label>声音引擎<select value={voice.provider} onChange={event=>edit({voice:{...voice,provider:event.target.value}})}>
-        <option value="edge">Edge TTS（在线）</option><option value="auto">自动选择离线引擎</option><option value="windows">Windows 系统音色</option>
-        <option value="breeze">Breeze TTS 2</option><option value="gpt_sovits">本地 GPT-SoVITS</option><option value="remote_gpt_sovits">远端 GPT-SoVITS</option>
+      <div className="form-grid"><label>声音引擎<select value={voice.provider} onChange={event=>edit({voice:{...voice,provider:event.target.value as VoiceEngine}})}>
+        {Object.entries(voiceEngines).map(([value,text])=><option key={value} value={value}>{text}</option>)}
       </select></label>{voice.provider==='edge'?<label>Edge 音色<select value={voice.edge_name} onChange={event=>edit({voice:{...voice,edge_name:event.target.value}})}>
         {Object.entries(edgeVoices).map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>:
-        ['gpt_sovits','breeze','auto'].includes(voice.provider)&&<label>角色音色<select value={voice.custom_id} onChange={event=>edit({voice:{...voice,custom_id:event.target.value}})}>
-        <option value="">随包默认音色</option>{voices.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}</div>
-      {voice.provider==='remote_gpt_sovits'&&<label>GPT-SoVITS 服务地址<input value={voice.remote_url} placeholder="http://192.168.x.x:端口"
-        onChange={event=>edit({voice:{...voice,remote_url:event.target.value}})}/></label>}
+        ['gpt_sovits','breeze'].includes(voice.provider)&&<label>角色音色<select value={voice.custom_id} onChange={event=>edit({voice:{...voice,custom_id:event.target.value}})}>
+        <option value="">可莉（随包默认）</option>{voices.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}</div>
       {voice.provider==='breeze'&&<label>Breeze 语气描述<input value={voice.breeze.instruction} onChange={event=>edit({voice:{...voice,breeze:{...voice.breeze,instruction:event.target.value}}})}/></label>}
       {voice.provider.includes('gpt_sovits')&&<div className="form-grid">{(['temperature','top_p','top_k'] as const).map(key=><label key={key}>{key}
         <input type="number" step={key==='top_k'?1:.05} value={voice[key]} onChange={event=>edit({voice:{...voice,[key]:event.target.valueAsNumber}})}/></label>)}</div>}
@@ -90,7 +88,7 @@ export function Roles({role,clips,report,onSelect}:{role:Role;clips:Clip[];repor
         onChange={event=>edit({voice:{...voice,enabled:event.target.checked}})}/>语音回复</label><label>语速<input type="number" min={.55} max={1.6} step={.05}
         value={voice.speed} onChange={event=>edit({voice:{...voice,speed:event.target.valueAsNumber}})}/></label></div>
     </section>
-    <section className="panel"><h2>状态动画</h2><div className="form-grid">{Object.entries(phases).map(([phase,label])=><label key={phase}>{label}
+    <section className="panel role-animation-panel"><h2>状态动画</h2><div className="form-grid">{Object.entries(phases).map(([phase,label])=><label key={phase}>{label}
       <select value={draft.animations[phase as Phase]??''} onChange={event=>{
         const animations={...draft.animations};
         if(event.target.value)animations[phase as Phase]=event.target.value;else delete animations[phase as Phase];
@@ -122,7 +120,7 @@ export function Roles({role,clips,report,onSelect}:{role:Role;clips:Clip[];repor
         </details>
       </div>}
     </section>
-    {role.id!=='default'&&<section className="panel"><button className="danger" onClick={()=>{if(window.confirm(`删除角色「${role.persona.identity.name}」？`))
+    {role.id!=='default'&&<section className="panel role-animation-panel"><button className="danger" onClick={()=>{if(window.confirm(`删除角色「${role.persona.identity.name}」？`))
       void api(`/roles/${role.id}`,'DELETE').then(()=>onSelect('default')).catch(error=>report(error.message));}}>删除当前角色</button></section>}
   </fieldset>;
 }
@@ -183,11 +181,26 @@ export function Preferences({state,report}:{state:Snapshot;report:Report}){
   const [value,setValue]=useState(state.settings),[key,setKey]=useState('');
   const [configured,setConfigured]=useState(state.key_configured);
   const update=(next:Partial<Settings>)=>setValue(current=>({...current,...next}));
+  const appearance=value.appearance;
+  const updateAppearance=(patch:Partial<Appearance>)=>update({appearance:{...appearance,...patch}});
+  const invalidSchedule=appearance.mode==='schedule'&&(!appearance.dark_from||!appearance.dark_until||appearance.dark_from===appearance.dark_until);
+  const modes=[{mode:'light',label:'浅色',Icon:Sun},{mode:'dark',label:'深色',Icon:Moon},{mode:'schedule',label:'按时间切换',Icon:Clock3}] as const;
   return <div className="stack">
+    <section className="panel"><div className="section-head"><div><h2>外观</h2><p className="muted">设置控制台、桌宠气泡和右键菜单的配色。</p></div>
+      <button className="primary" disabled={invalidSchedule} onClick={()=>void api('/settings','PUT',{...state.settings,appearance})
+        .then(()=>report('外观已应用。',false)).catch(error=>report(error.message))}>应用外观</button></div>
+      <div className="theme-options" role="group" aria-label="外观模式">{modes.map(({mode,label,Icon})=><button key={mode} type="button" aria-pressed={appearance.mode===mode} onClick={()=>updateAppearance({mode})}>
+        <span className={`theme-swatch ${mode}`} aria-hidden="true"><i/><b/><b/></span><span><Icon size={15}/>{label}</span>
+      </button>)}</div>
+      {appearance.mode==='schedule'&&<><div className="form-grid theme-times">
+        <label>深色开始<input type="time" value={appearance.dark_from} onChange={event=>updateAppearance({dark_from:event.target.value})}/></label>
+        <label>恢复浅色<input type="time" value={appearance.dark_until} onChange={event=>updateAppearance({dark_until:event.target.value})}/></label>
+      </div><p className="muted">按本机时间切换，支持跨午夜。{invalidSchedule?'请填写两个不同的时间。':''}</p></>}
+    </section>
     <section className="panel"><h2>对话模型</h2><div className="form-grid"><label>DeepSeek 模型<input value={value.model} onChange={event=>update({model:event.target.value})}/></label>
       <label>DeepSeek API Key<input type="password" autoComplete="off" value={key} placeholder={configured?'已配置':'输入密钥'} onChange={event=>setKey(event.target.value)}/></label></div>
       <div className="actions"><button className="secondary" disabled={!key.trim()} onClick={()=>void api<{configured:boolean}>('/api-key','PUT',{key}).then(result=>{
-        setConfigured(result.configured);setKey('');report('API Key 已保存到系统凭据。');
+        setConfigured(result.configured);setKey('');report('API Key 已保存到系统凭据。',false);
       }).catch(error=>report(error.message))}>保存 API Key</button></div>
     </section>
     <section className="panel"><h2>本地语音识别</h2>
@@ -202,7 +215,7 @@ export function Preferences({state,report}:{state:Snapshot;report:Report}){
         <label>连续对话（秒）<input type="number" min={10} max={300} value={value.continuous_seconds} onChange={event=>update({continuous_seconds:event.target.valueAsNumber})}/></label>
         <label>识别阈值<input type="number" min={.003} max={.2} step={.002} value={value.threshold} onChange={event=>update({threshold:event.target.valueAsNumber})}/></label>
         <label>无语音气泡时长（秒）<input type="number" min={0} value={value.bubble_seconds} onChange={event=>update({bubble_seconds:event.target.valueAsNumber})}/></label></div>
-      <button onClick={()=>void api('/settings','PUT',value).then(()=>report('设置已保存。')).catch(error=>report(error.message))}>保存设置</button>
+      <button onClick={()=>void api('/settings','PUT',{...value,appearance:state.settings.appearance}).then(()=>report('设置已保存。',false)).catch(error=>report(error.message))}>保存设置</button>
     </section>
   </div>;
 }

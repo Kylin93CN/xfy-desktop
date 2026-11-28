@@ -11,14 +11,13 @@ from services.agent.providers.base import ProviderError, credential_get
 from services.agent.providers.deepseek import DeepSeekProvider
 from services.agent.storage.db import Database, uid, now
 from services.agent.voice.asr import ASRManager
-from services.agent.voice.remote_sovits import RemoteGPTSoVITS
 from services.agent.voice.tts import WindowsTTS
 
 from .adapters import EdgeTTS, LocalSpeechASR
 from .breeze_tts import BreezeTTS
 from .bundles import PortableVoices
 from .dialogue import Dialogue
-from .models import Role, Settings, keyword, strip_wake
+from .models import Role, Settings, keyword, match_wake
 from .voice_jobs import VoiceJobs
 
 
@@ -59,13 +58,6 @@ class Runtime(Dialogue):
         self.listen_expiry = None
         if not self.db.get('roles'):
             self.db.set('roles', [Role(id='default', wake_words=['小肥鱼','小鱼']).model_dump()])
-        if not self.db.get('edge_default_migrated'):
-            roles=self.roles()
-            for role in roles:
-                if role.voice.provider=='auto':
-                    role.voice.provider='edge'
-            self.db.set('roles',[role.model_dump() for role in roles])
-            self.db.set('edge_default_migrated',True)
         self.install_default_animations()
         self.apply_settings(self.settings())
 
@@ -199,7 +191,8 @@ class Runtime(Dialogue):
                               'animations':role.animations,'idle_animations':[item.model_dump() for item in role.idle_animations],
                               'animation_scale':role.animation_scale,'audio':role.audio}],
                     'paused':self.paused,'frames':{role_id:self.frames.get(role_id)},'run_id':self.run_id,
-                    'active_role':role_id if self.active_role==role_id else None}
+                    'active_role':role_id if self.active_role==role_id else None,
+                    'appearance':self.settings().appearance.model_dump()}
         return {**common,'settings':self.settings().model_dump(),'asr_history':self.asr_history,
                 'notices':self.notices,'key_configured':bool(self.provider.key()),'auto_memory':self.db.get('auto_memory',True)}
 
@@ -222,9 +215,6 @@ class Runtime(Dialogue):
     async def speech(self, role, text, override=None, edge_name=None):
         voice = role.voice
         provider = override or voice.provider
-        if provider=='auto':
-            available=self.portable.installed()
-            provider = 'breeze' if 'breeze' in available else 'gpt_sovits' if 'sovits' in available else 'windows'
         if provider=='windows':
             return await WindowsTTS().synthesize(text,voice.options())
         if provider=='edge':
@@ -235,9 +225,6 @@ class Runtime(Dialogue):
         if self.voice_jobs.running and self.voice_jobs.current.get('kind')=='train':
             raise ValueError('训练正在使用本机语音引擎，请稍后试听。')
         async with self.portable.lock:
-            if provider=='remote_gpt_sovits':
-                remote = RemoteGPTSoVITS(self.db,self.portable.client)
-                return await remote.synthesize(text,await remote.inspect(voice.options()))
             if provider=='breeze' and 'breeze' not in self.portable.installed():
                 service = BreezeTTS(self.portable.client)
                 return await service.synthesize(text,await service.cache_options(voice.options()))
@@ -395,12 +382,17 @@ class Runtime(Dialogue):
             return {'text':''}
         self.asr_history=[{'id':uid(),'text':text,'time':now()},*self.asr_history[:9]]
         await self.emit('asr', self.asr_history)
-        matches=sorted(((len(keyword(word)),role.id,word) for role in self.roles() if role.visible
-                       for word in role.wake_words if keyword(word) in keyword(text)), reverse=True)
+        matches=[]
+        for role in self.roles():
+            if role.visible:
+                for word in role.wake_words:
+                    match=match_wake(text,word)
+                    if match is not None:
+                        exact,remainder=match
+                        matches.append((exact,len(keyword(word)),role.id,remainder))
         if matches:
-            _,identifier,word=matches[0]
+            _,_,identifier,text=max(matches)
             await self.begin_listening(identifier)
-            text=strip_wake(text,word)
         elif time.monotonic()>self.active_until:
             await self.end_listening()
         if self.active_role:

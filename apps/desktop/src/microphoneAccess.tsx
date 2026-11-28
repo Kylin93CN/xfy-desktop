@@ -8,15 +8,24 @@ async function setNativeConsent(allowed:boolean){
   if(isTauri())await invoke('set_mic_permission',{allowed});
 }
 
+async function savedConsent():Promise<boolean|null>{
+  const native=isTauri()?await invoke<boolean|null>('get_mic_permission'):null;
+  if(native!==null)return native;
+  const stored=localStorage.getItem(consentKey);
+  const saved=stored==='granted'?true:stored==='declined'?false:null;
+  if(saved!==null)await setNativeConsent(saved);
+  return saved;
+}
+
 export function useMicrophoneAccess(report:(message:string)=>void) {
-  const [allowed,setAllowed]=useState(false);
+  const [choice,setChoice]=useState<boolean|null>(null);
+  const allowed=choice===true;
   const [ready,setReady]=useState(false);
   const [asking,setAsking]=useState(false);
   const response=useRef<((answer:boolean)=>void)|null>(null);
   const pending=useRef<Promise<boolean>|null>(null);
   useEffect(()=>{
-    const saved=localStorage.getItem(consentKey)==='granted';
-    void setNativeConsent(saved).then(()=>setAllowed(saved)).catch(()=>report('小肥鱼无法设置麦克风权限。')).finally(()=>setReady(true));
+    void savedConsent().then(setChoice).catch(()=>report('小肥鱼无法读取麦克风选择。')).finally(()=>setReady(true));
   },[report]);
 
   const request=useCallback(()=>{
@@ -32,9 +41,8 @@ export function useMicrophoneAccess(report:(message:string)=>void) {
     let accepted=granted;
     try{
       await setNativeConsent(granted);
-      if(granted)localStorage.setItem(consentKey,'granted');
-      else localStorage.removeItem(consentKey);
-      setAllowed(granted);
+      if(!isTauri())localStorage.setItem(consentKey,granted?'granted':'declined');
+      setChoice(granted);
     }catch{
       accepted=false;
       report('小肥鱼无法设置麦克风权限。');
@@ -46,7 +54,8 @@ export function useMicrophoneAccess(report:(message:string)=>void) {
     }
   },[report]);
 
-  return useMemo(()=>({ready,allowed,asking,request,answer}),[ready,allowed,asking,request,answer]);
+  const decided=choice!==null;
+  return useMemo(()=>({ready,allowed,decided,asking,request,answer}),[ready,allowed,decided,asking,request,answer]);
 }
 
 export function MicrophoneDialog({open,answer}:{open:boolean;answer:(allowed:boolean)=>Promise<void>}) {

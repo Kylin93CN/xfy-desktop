@@ -3,10 +3,12 @@
     "core:default",
     "core:window:allow-unminimize",
     "core:window:allow-set-focus",
+    "core:window:allow-set-theme",
     "allow-sync-role-windows",
     "allow-pick-local-path",
     "allow-open-animation-directory",
     "allow-toggle-desktop-icons",
+    "allow-get-mic-permission",
     "allow-set-mic-permission"
   ],
   "description": "Permissions for the local desktop console.",

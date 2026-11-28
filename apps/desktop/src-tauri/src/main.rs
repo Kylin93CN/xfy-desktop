@@ -145,7 +145,7 @@ fn main(){
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             sync_role_windows, mvp_files::pick_local_path, mvp_files::open_animation_directory,
-            desktop_icons::toggle_desktop_icons, microphone::set_mic_permission, exit_desktop
+            desktop_icons::toggle_desktop_icons, microphone::get_mic_permission, microphone::set_mic_permission, exit_desktop
         ])
         .setup(|app|{
             let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize()?;
@@ -183,12 +183,11 @@ fn main(){
             // Windows venv launchers may delegate to another Python process in this same private job.
             if api_health["service"]!="xfy-desktop"||!job.contains(api_pid)?{let _=job.terminate();return Err("Backend ownership mismatch".into());}
             app.manage(NativeService{child:Arc::new(Mutex::new(Some(child))),job,root:root.clone(),api_pid,port});
+            app.manage(microphone::MicrophoneAccess::new(root.join(".runtime/microphone-choice")));
             let console=app_webview(app,"main",WebviewUrl::External(format!("{base}/").parse()?),port)
                 .title("小肥鱼 · 桌面伙伴")
                 .inner_size(1300.0,900.0).min_inner_size(900.0,650.0).build()?;
-            let microphone_access=microphone::MicrophoneAccess::default();
-            microphone::install(&console,&microphone_access,port)?;
-            app.manage(microphone_access);
+            microphone::install(&console,&app.state::<microphone::MicrophoneAccess>(),port)?;
             desktop_icons::install_shortcut(app.handle())?;
             mvp_power::install(app.handle(),root.join(".runtime/session-state.json"))?;
             std::fs::write(root.join(".runtime/desktop.json"),serde_json::json!({"pid":std::process::id(),"port":port,"backend_pid":api_pid,"console_window":console.hwnd()?.0 as isize}).to_string())?;

@@ -1,6 +1,7 @@
 import {useEffect, useMemo, useState} from "react";
 import {AudioLines, CircleDot, Clock3, Orbit, Quote, Search} from "lucide-react";
 import {api} from "./api";
+import type {Theme} from "./appearance";
 import MemoryNebula, {type NebulaHub,type NebulaNode} from "./MemoryNebula";
 import {cluster,memoryPosition} from "./memory-nebula-field";
 import "./memory-graph.css";
@@ -50,7 +51,7 @@ function timestamp(date:string) {
   }).format(time);
 }
 
-export default function MemoryGraphPanel({revision}:{revision:number}) {
+export default function MemoryGraphPanel({revision,theme}:{revision:number;theme:Theme}) {
   const [data,setData]=useState<MemoryGraph>();
   const [error,setError]=useState("");
   const [refresh,setRefresh]=useState(0);
@@ -91,7 +92,7 @@ export default function MemoryGraphPanel({revision}:{revision:number}) {
     <div className="mg-workspace">
       <div className="mg-map">
         <div className="mg-map-heading"><h2><Orbit size={19}/>记忆星云</h2><strong>{data ? `${graph.nodes.length} / ${data.records.length} 条` : "读取中"}</strong></div>
-        <MemoryNebula {...graph} active={active} recall={recall} selected={detail?.id ?? ""} onSelect={setSelected}>
+        <MemoryNebula {...graph} active={active} recall={recall} selected={detail?.id ?? ""} onSelect={setSelected} theme={theme}>
           {data && !data.records.length && <p className="mg-empty" role="status">还没有长期记忆。可以在对话里说「记住……」。</p>}
           {!!data?.records.length && !records.length && <p className="mg-empty" role="status">没有找到匹配的记忆。</p>}
         </MemoryNebula>
@@ -99,7 +100,7 @@ export default function MemoryGraphPanel({revision}:{revision:number}) {
       </div>
       <aside className="mg-inspector" aria-label="记忆详情">
         {detail ? <article className="mg-detail">
-          <span className="mg-meta-text" style={{color:(types[detail.type] ?? fallback).color}}>{(types[detail.type] ?? fallback).name}</span>
+          <span className="mg-meta-text">{(types[detail.type] ?? fallback).name}</span>
           <p className="mg-detail-content">{detail.content}</p>
           <dl>
             <div><dt>来源</dt><dd>{sources[detail.source] ?? "本机记录"}</dd></div>
