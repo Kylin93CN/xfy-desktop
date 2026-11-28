@@ -4,6 +4,12 @@ import PetWindow from "./PetWindow";
 import "./style.css";
 import "./memory-graph.css";
 
-const role=new URLSearchParams(window.location.search).get('role');
+const query=new URLSearchParams(window.location.search);
+const role=query.get('role');
+const mount=createRoot(document.getElementById('root')!);
 if(role)document.body.classList.add('pet-mode');
-createRoot(document.getElementById('root')!).render(role?<PetWindow identifier={role}/>:<App/>);
+if(!role&&query.get('preview')==='home'){
+  void import('./HomePreview').then(({default:HomePreview})=>mount.render(<HomePreview/>));
+}else{
+  mount.render(role?<PetWindow identifier={role}/>:<App/>);
+}

@@ -74,7 +74,10 @@ function Conversation({role,state,revision,duet,report}:{role:Role;state:Snapsho
 }
 
 export default function App() {
-  const [section,setSection]=useState<Section>("roles");
+  const [section,setSection]=useState<Section>(()=>{
+    const page=new URLSearchParams(location.search).get('page');
+    return sections.find(item=>item.id===page)?.id??'roles';
+  });
   const [state,setState]=useState<Snapshot>();
   const [connected,setConnected]=useState(false);
   const [selected,setSelected]=useState("default");
@@ -86,6 +89,7 @@ export default function App() {
   const [recording,setRecording]=useState(false);
   const [notice,setNotice]=useState<Notice|null>(null);
   const addDialog=useRef<HTMLDialogElement>(null);
+  const openAddFromHome=useRef(new URLSearchParams(location.search).get('action')==='add-role');
   const [newName,setNewName]=useState("");
   const [newRoleError,setNewRoleError]=useState("");
   const [adding,setAdding]=useState(false);
@@ -163,6 +167,12 @@ export default function App() {
   const role=state?.roles.find(item=>item.id===selected)??state?.roles[0];
   const clips=useClips(role?.id??"",clipRevision,report);
   const page=sections.find(item=>item.id===section)!;
+  useEffect(()=>{
+    if(!state||section!=='roles'||!openAddFromHome.current)return;
+    openAddFromHome.current=false;
+    if(state.roles.length<8)addDialog.current?.showModal();
+    else report('桌面最多同时配置 8 个角色。');
+  },[state,section,report]);
   async function addRole(){
     if(adding||!newName.trim())return;
     setAdding(true);setNewRoleError('');
