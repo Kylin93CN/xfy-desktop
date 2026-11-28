@@ -12,11 +12,7 @@ class ASRManager:
         self.lock=threading.Lock()
         self.simplifier=None
         self.local=LocalASR(Path(root),bundle)
-        self.test_config={}
         self.context_words=lambda:[]
-
-    def config(self):
-        return {**self.db.get('voice_config',{}), **self.test_config}
 
     def words(self):
         config=self.db.get('voice_config',{})
@@ -24,7 +20,7 @@ class ASRManager:
         return list(dict.fromkeys(w for w in values if isinstance(w,str) and 1<=len(w)<=30))[:64]
 
     def prepare(self,generation=None):
-        self.local.ensure_ready(self.config(),generation)
+        self.local.ensure_ready(self.db.get('voice_config',{}),generation)
 
     def installed(self):
         return self.local.installed()
@@ -46,7 +42,7 @@ class ASRManager:
     def transcribe(self,samples):
         generation=self.local.generation
         with self.lock:
-            config=self.config()
+            config=self.db.get('voice_config',{})
             started=time.monotonic()
             result=self.local.transcribe(config,samples,self.words(),generation)
             raw,text=self.corrected(result['text'])
@@ -54,4 +50,4 @@ class ASRManager:
                     'latency_ms':round((time.monotonic()-started)*1000)}
 
     def close(self):
-        self.local.close(self.config())
+        self.local.close(self.db.get('voice_config',{}))

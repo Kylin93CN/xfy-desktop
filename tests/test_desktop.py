@@ -64,7 +64,7 @@ class OfflineImportTests(unittest.TestCase):
 
 
 class DesktopApiTests(unittest.TestCase):
-    def test_first_import_ignores_original_cache_and_restores_it_on_exit(self):
+    def test_voice_reset_archives_old_install_and_reimports_into_real_store(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
             archive_path=root/'fixture.zip'
@@ -91,16 +91,15 @@ class DesktopApiTests(unittest.TestCase):
                 normal=client.get('/v1/tts/status').json()
                 self.assertTrue(normal['asr_installed'])
                 self.assertTrue(normal['packages'][0]['active'])
-                mode='/v1/tts/import-test'
-                fresh=client.put(mode,json={'enabled':True}).json()
-                self.assertTrue(fresh['import_test_active'])
+                fresh=client.post('/v1/tts/packages/reset').json()
                 self.assertFalse(fresh['asr_installed'])
                 self.assertFalse(fresh['packages'][0]['cached'])
+                archived=runtime.data/fresh['backup']/'tts/bundles/breeze'/digest[:16]
+                self.assertTrue((archived/'app.py').is_file())
+                self.assertFalse(original.exists())
                 self.assertEqual(client.post('/v1/asr/prepare').status_code,400)
                 self.assertEqual(client.post('/v1/tts/preview',json={'engine':'breeze','text':'测试'}).status_code,400)
 
-                workspace=Path(runtime.voice_import_workspace.name)
-                test_copy=runtime.portable.bundle_store/'bundles'/'breeze'/digest[:16]
                 self.assertEqual(client.post('/v1/tts/import',json={'path':str(archive_path)}).status_code,200)
                 for _ in range(100):
                     result=client.get('/v1/tts/status').json()
@@ -109,15 +108,57 @@ class DesktopApiTests(unittest.TestCase):
                     time.sleep(.02)
                 self.assertEqual(result['job']['state'],'done')
                 self.assertTrue(result['packages'][0]['active'])
-                self.assertEqual((test_copy/'app.py').read_text(),'app.py')
-
-                restored=client.put(mode,json={'enabled':False}).json()
-                self.assertFalse(restored['import_test_active'])
-                self.assertTrue(restored['asr_installed'])
-                self.assertTrue(restored['packages'][0]['active'])
-                self.assertTrue((original/'app.py').is_file())
+                self.assertEqual((original/'app.py').read_text(),'app.py')
                 self.assertTrue(archive_path.is_file())
-                self.assertFalse(workspace.exists())
+
+    def test_checksum_mismatch_warns_but_installs_valid_zip(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            zip_path=root/'repacked.zip'
+            with ZipFile(zip_path,'w') as archive:
+                archive.writestr('fixture/','')
+                for name in TTS_FILES:
+                    archive.writestr(f'fixture/{name}','repacked')
+            catalog_path=root/'catalog.json'
+            catalog_path.write_text(json.dumps({'a'*64:{'engine':'breeze','root':'fixture','bytes':1,'training':False}}),encoding='utf-8')
+            app=create_app(data=root/'data')
+            with patch('services.mvp.bundles.CATALOG',catalog_path), TestClient(app) as client:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                self.assertEqual(client.post('/v1/tts/import',json={'path':str(zip_path)}).status_code,200)
+                for _ in range(100):
+                    result=client.get('/v1/tts/status').json()
+                    if result['job']['state']!='running':
+                        break
+                    time.sleep(.02)
+                self.assertEqual(result['job']['state'],'done')
+                self.assertIn('SHA-256',result['job']['warning'])
+                package=next(item for item in result['packages'] if item['cached'])
+                self.assertTrue(package['sha256_mismatch'])
+                self.assertFalse(package['active'])
+                active=client.put('/v1/tts/packages/breeze',json={'sha256':package['sha256']})
+                self.assertEqual(active.status_code,200)
+                self.assertIn('breeze',active.json()['engines'])
+
+    def test_support_checks_versions_and_uploads_only_preview_report(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            response=AsyncMock(side_effect=[{'version':'0.10.0','url':'javascript:invalid'}, {'id':'0'*36}])
+            config={'XFY_UPDATE_URL':'https://test.invalid/update','XFY_DIAGNOSTICS_URL':'https://test.invalid/upload'}
+            with patch.dict('os.environ',config), patch('services.mvp.support.request_json',response), \
+                patch('services.mvp.support.log_tail',return_value='Dialogue failed\napi_key=never-upload-this'), TestClient(app) as client:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                version=client.get('/v1/support/update').json()
+                self.assertTrue(version['available'])
+                self.assertIsNone(version['url'])
+                preview=client.get('/v1/support/diagnostics').json()
+                self.assertTrue(preview['upload_available'])
+                report=preview['report']
+                self.assertEqual(report['dialogue_errors'],1)
+                self.assertNotIn('never-upload-this',json.dumps(report))
+                response.assert_awaited_once_with('GET','https://test.invalid/update')
+                accepted=client.post('/v1/support/diagnostics',json=report)
+                self.assertEqual(accepted.json(),{'id':'0'*36})
+                response.assert_awaited_with('POST','https://test.invalid/upload',payload=report)
 
     def test_reset_clears_package_selection_and_resets_voice_without_removing_data(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -167,12 +208,9 @@ class DesktopApiTests(unittest.TestCase):
                 status=client.get('/v1/tts/status').json()
                 self.assertEqual(status['engines'],{})
                 self.assertEqual(status['voices'][0]['name'],'测试音色')
-                self.assertEqual({item['engine'] for item in status['packages'] if item['cached']},set(stores))
-                self.assertFalse(any(item['active'] for item in status['packages']))
-                for engine in stores:
-                    result=client.put('/v1/tts/packages/'+engine,json={'sha256':selections[engine]})
-                    self.assertEqual(result.status_code,200)
-                    self.assertTrue(any(item['engine']==engine and item['active'] for item in result.json()['packages']))
+                self.assertFalse(any(item['cached'] or item['active'] for item in status['packages']))
+                self.assertEqual(len(list(runtime.data.glob('voice-package-backups/*/tts/active.json'))),1)
+                self.assertEqual(len(list(runtime.data.glob('voice-package-backups/*/asr/active.json'))),1)
                 self.assertEqual(client.put('/v1/tts/packages/breeze',json={'sha256':selections['funasr']}).status_code,400)
 
     def test_chat_backup_restores_all_messages_to_the_selected_role_once(self):

@@ -12,6 +12,7 @@ import MemoryGraphPanel from "./MemoryGraphPanel";
 import Microphone from "./Microphone";
 import {MicrophoneDialog,useMicrophoneAccess} from "./microphoneAccess";
 import {About,Animations,Preferences,Roles,useClips} from "./Panels";
+import {DiagnosticsUpload} from "./SupportControls";
 import {phases,type Role,type Snapshot} from "./types";
 import VoiceCenter from "./VoiceCenter";
 
@@ -277,7 +278,7 @@ export default function App() {
           {section==='settings'&&<div className="stack">
             <Preferences state={state} report={report} openVoice={()=>navigate('voice')}/>
             <div className="two-column logs">
-              {[{title:"最近识别（最多 10 条）",notes:state.asr_history},{title:"运行日志",notes:state.notices}].map(group=><section key={group.title} className="card"><h2>{group.title}</h2>
+              {[{title:"最近识别（最多 10 条）",notes:state.asr_history},{title:"运行日志",notes:state.notices}].map(group=><section key={group.title} className="card"><div className="section-head"><h2>{group.title}</h2>{group.title==='运行日志'&&<DiagnosticsUpload/>}</div>
                 {group.notes.length?<ol>{group.notes.map((entry,index)=><li key={`${entry.time}-${index}`}><time>{new Date(entry.time).toLocaleTimeString()}</time>{entry.text}</li>)}</ol>:<p className="muted">暂无记录</p>}
               </section>)}
             </div>

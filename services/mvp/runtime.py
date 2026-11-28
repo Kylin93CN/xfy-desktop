@@ -2,7 +2,6 @@ import asyncio
 import logging
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
 import time
 from uuid import uuid4
 
@@ -16,7 +15,7 @@ from services.agent.voice.tts import WindowsTTS
 
 from .adapters import EdgeTTS
 from .breeze_tts import BreezeTTS
-from .bundles import PortableVoices, available_loopback_port, clear_active_bundles, installed_bundles
+from .bundles import PortableVoices, archive_voice_packages, installed_bundles
 from .dialogue import Dialogue
 from .models import Role, Settings, Voice, keyword, match_wake
 from .voice_jobs import VoiceJobs
@@ -45,9 +44,9 @@ class Runtime(Dialogue):
         self.provider = Provider(self.db)
         self.portable = PortableVoices(data)
         self.voice_jobs = VoiceJobs(self)
-        self.voice_import_workspace = None
         self.asr_store = data / 'asr'
         self.asr = ASRManager(self.db, root, lambda:installed_bundles(self.asr_store).get('funasr'))
+        self.asr.local.allow_project_installation = not self.db.get('voice_packages_only', False)
         self.clients = set()
         self.console_clients = 0
         self.paused = False
@@ -101,50 +100,27 @@ class Runtime(Dialogue):
         await self.emit('state', self.snapshot())
 
     async def reset_settings(self):
-        async with self.voice_jobs.change_packages():
-            await self.stop()
-            await self.end_listening()
-            async with self.portable.lock:
-                await self.portable.stop()
-                await asyncio.to_thread(self.asr.close)
-                clear_active_bundles(*dict.fromkeys((self.data/'asr', self.portable.data,
-                                                    self.asr_store, self.portable.bundle_store)))
-                roles = self.roles()
-                for role in roles:
-                    role.voice = Voice()
-                self.set_roles(roles)
-                self.apply_settings(Settings())
-                self.voice_jobs.current = None
-        await self.emit('state', self.snapshot())
+        await self.reset_voice_packages(defaults=True)
 
-    async def set_voice_import_test(self, enabled):
+    async def reset_voice_packages(self, *, defaults=False):
         async with self.voice_jobs.change_packages():
-            previous = self.voice_import_workspace
-            if enabled == (previous is not None):
-                return self.voice_jobs.status()
             await self.stop()
             await self.end_listening()
             async with self.portable.lock:
                 await self.portable.stop()
                 await asyncio.to_thread(self.asr.close)
-                if enabled:
-                    port = available_loopback_port()
-                    self.voice_import_workspace = TemporaryDirectory(prefix='voice-import-test-', dir=self.data,
-                                                                     ignore_cleanup_errors=True)
-                    store = Path(self.voice_import_workspace.name)
-                    self.asr_store, self.portable.bundle_store = store/'asr', store/'tts'
-                    self.asr.test_config = {'local_asr_port': port, 'local_asr_state': store/'asr-state'}
-                    self.asr.local.allow_project_installation = False
-                else:
-                    self.voice_import_workspace = None
-                    self.asr_store, self.portable.bundle_store = self.data/'asr', self.portable.data
-                    self.asr.test_config = {}
-                    self.asr.local.allow_project_installation = True
+                backup = archive_voice_packages(self.data)
+                self.db.set('voice_packages_only', True)
+                self.asr.local.allow_project_installation = False
+                if defaults:
+                    roles = self.roles()
+                    for role in roles:
+                        role.voice = Voice()
+                    self.set_roles(roles)
+                    self.apply_settings(Settings())
                 self.voice_jobs.current = None
-            if previous is not None:
-                await asyncio.to_thread(previous.cleanup)
         await self.emit('state', self.snapshot())
-        return self.voice_jobs.status()
+        return backup
 
     def roles(self):
         return [Role.model_validate(role) for role in self.db.get('roles', [])]
@@ -299,7 +275,7 @@ class Runtime(Dialogue):
             raise ValueError('训练正在使用本机语音引擎，请稍后试听。')
         async with self.portable.lock:
             if provider=='breeze' and 'breeze' not in self.portable.installed():
-                if self.voice_import_workspace is not None:
+                if self.db.get('voice_packages_only', False):
                     raise ValueError('请先导入 Breeze TTS 2 离线 ZIP。')
                 service = BreezeTTS(self.portable.client)
                 return await service.synthesize(text,await service.cache_options(voice.options()))
@@ -525,6 +501,4 @@ class Runtime(Dialogue):
             await asyncio.gather(self.voice_jobs.task,return_exceptions=True)
         await self.portable.close()
         await asyncio.to_thread(self.asr.close)
-        if self.voice_import_workspace is not None:
-            await asyncio.to_thread(self.voice_import_workspace.cleanup)
         self.db.close()

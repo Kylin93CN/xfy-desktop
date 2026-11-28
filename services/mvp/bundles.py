@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime
 import hashlib
 import io
 import json
@@ -13,7 +14,7 @@ import tempfile
 from urllib.parse import urlsplit
 from uuid import uuid4
 import wave
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 import httpx
 
@@ -32,6 +33,10 @@ CATALOG = Path(__file__).with_name('voice_catalog.json')
 TTS_FILES = ('app.py', 'runtime/python.exe', 'voice/reference.wav', 'voice/reference.txt')
 ASR_FILES = ('runtime/python.exe', 'runtime/python311.dll', 'runtime/python311._pth',
              *(f'models/funasr/final/{name}' for name in MODEL_FILES))
+TRAINING_FILES = tuple('engine/GPT_SoVITS/' + name for name in (
+    's1_train.py', 's2_train.py', 'prepare_datasets/1-get-text.py', 'prepare_datasets/2-get-hubert-wav32k.py',
+    'prepare_datasets/3-get-semantic.py', 'pretrained_models/gsv-v2final-pretrained/s1bert25hz-5kh-longer-epoch=12-step=369668.ckpt',
+    'pretrained_models/gsv-v2final-pretrained/s2D2333k.pth', 'pretrained_models/gsv-v2final-pretrained/s2G2333k.pth'))
 
 
 def write_json(path, value):
@@ -59,6 +64,8 @@ def safe_members(archive, root):
     seen = set()
     for entry in archive.infolist():
         name = entry.filename
+        if name == root + '/' and entry.is_dir():
+            continue
         parts = PurePosixPath(name).parts
         if (len(parts) < 2 or parts[0] != root or '\\' in name or ':' in name or name.startswith('/')
                 or any(part == '..' or part != part.rstrip(' .') for part in parts)
@@ -74,11 +81,11 @@ def safe_members(archive, root):
 
 
 def installed_bundles(store):
-    catalog = read_json(CATALOG, {})
+    catalog = {**read_json(store/'local_catalog.json', {}), **read_json(CATALOG, {})}
     active = read_json(store / 'active.json', {})
     result = {}
     for engine, digest in active.items():
-        spec = catalog.get(digest) if isinstance(digest, str) else None
+        spec = catalog.get(digest) if isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest) else None
         if not spec or spec['engine'] != engine:
             continue
         root = store / 'bundles' / engine / digest[:16]
@@ -91,8 +98,11 @@ def package_options(tts_store, asr_store):
     stores = {'breeze': tts_store, 'sovits': tts_store, 'funasr': asr_store}
     selected = {store: read_json(store / 'active.json', {}) for store in (tts_store, asr_store)}
     options = []
-    for digest, spec in read_json(CATALOG, {}).items():
+    catalog = {**read_json(tts_store/'local_catalog.json', {}), **read_json(asr_store/'local_catalog.json', {}), **read_json(CATALOG, {})}
+    for digest, spec in catalog.items():
         engine = spec['engine']
+        if engine not in stores or not re.fullmatch(r'[0-9a-f]{64}', digest):
+            continue
         store = stores[engine]
         root = store / 'bundles' / engine / digest[:16]
         required = ASR_FILES if engine == 'funasr' else TTS_FILES
@@ -102,7 +112,7 @@ def package_options(tts_store, asr_store):
             url = ''
         options.append({'sha256': digest, 'engine': engine, 'training': spec.get('training', False),
                         'cached': cached, 'active': cached and selected[store].get(engine) == digest,
-                        'quark_url': url})
+                        'quark_url': url, 'sha256_mismatch': spec.get('sha256_mismatch', False)})
     return options
 
 
@@ -112,27 +122,37 @@ def activate_bundle(store, engine, digest):
     write_json(store / 'active.json', active)
 
 
-def clear_active_bundles(*stores):
-    cleared = []
+def archive_voice_packages(data):
+    data = data.resolve()
+    folder = data/'voice-package-backups'/f'{datetime.now():%Y%m%d-%H%M%S}-{uuid4().hex[:8]}'
+    if not folder.resolve().is_relative_to(data):
+        raise ValueError('语音备份目录必须位于应用数据目录内。')
+    moved = []
     try:
-        for store in stores:
-            path = store / 'active.json'
-            if path.is_file():
-                value = read_json(path, {})
-                write_json(path, {})
-                cleared.append((path, value))
-    except OSError as error:
-        for path, value in reversed(cleared):
-            write_json(path, value)
-        raise ValueError('无法清除语音包配置，请检查数据目录是否可写后重试。') from error
+        for engine in ('asr', 'tts'):
+            for name in ('bundles', 'local_catalog.json', 'active.json'):
+                source = data/engine/name
+                if not source.exists():
+                    continue
+                if not source.resolve().is_relative_to(data):
+                    raise ValueError('语音包目录必须位于应用数据目录内。')
+                target = folder/engine/name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                source.rename(target)
+                moved.append((source, target))
+    except (OSError, ValueError) as error:
+        for source, target in reversed(moved):
+            target.rename(source)
+        raise ValueError('无法备份已安装的语音包，请检查数据目录可写后重试。') from error
+    return str(folder.relative_to(data)) if moved else None
 
 
-def install_archive(path, store, update, cancelled, catalog=None, *, asr_store=None):
+def install_archive(path, store, update, cancelled, catalog=None, *, asr_store=None, warn=lambda _: None):
     path = local_file(path, '.zip')
     catalog = read_json(CATALOG, {}) if catalog is None else catalog
     size = path.stat().st_size
-    if size not in {spec['bytes'] for spec in catalog.values()}:
-        raise ValueError('文件大小与支持的离线 ZIP 不一致，请检查下载是否完整。')
+    if not size:
+        raise ValueError('ZIP 为空，请检查下载是否完整。')
     digest = hashlib.sha256()
     total = 0
     with path.open('rb') as source:
@@ -143,48 +163,70 @@ def install_archive(path, store, update, cancelled, catalog=None, *, asr_store=N
             total += len(block)
             update('校验 ZIP', total * 35 // size)
         fingerprint = digest.hexdigest()
-        spec = catalog.get(fingerprint)
-        if spec is None:
-            raise ValueError('SHA-256 与发布目录不匹配，未运行 ZIP 里的程序。')
-        engine = spec['engine']
-        required = TTS_FILES
-        if engine == 'funasr':
-            if asr_store is None:
-                raise ValueError('当前入口不支持 FunASR。')
-            store = asr_store
-            required = ASR_FILES
-        destination = store / 'bundles' / engine / fingerprint[:16]
-        if (destination / '.verified').is_file() and all((destination / name).is_file() for name in required):
-            return engine, fingerprint, spec
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with ZipFile(source) as bundle, tempfile.TemporaryDirectory(dir=destination.parent, prefix='extract-') as stage:
-            members = list(safe_members(bundle, spec['root']))
-            expanded = sum(item.file_size for item, _ in members)
-            if expanded > shutil.disk_usage(destination.parent).free - (256 << 20):
-                raise ValueError('目标磁盘空间不足，解压至少需要可用空间 %.1f GB。' % (expanded / 1e9))
-            payload = Path(stage) / 'payload'
-            payload.mkdir()
-            total = 0
-            for entry, relative in members:
-                if cancelled():
-                    raise CancelledImport('已取消导入。')
-                target = payload / relative
-                if entry.is_dir():
-                    target.mkdir(parents=True, exist_ok=True)
-                    continue
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with bundle.open(entry) as material, target.open('xb') as output:
-                    for block in iter(lambda: material.read(IO_UNIT), b''):
-                        if cancelled():
-                            raise CancelledImport('已取消导入。')
-                        output.write(block)
-                        total += len(block)
-                        update('正在解压', 35 + total * 64 // max(expanded, 1))
-            if any(not (payload / name).is_file() for name in required):
-                raise ValueError('离线包缺少运行时或模型文件。')
-            (payload / '.verified').write_text(fingerprint, 'ascii')
-            payload.replace(destination)
-        return engine, fingerprint, spec
+        try:
+            with ZipFile(source) as bundle:
+                spec = catalog.get(fingerprint)
+                if spec is None:
+                    spec = identify_voice_bundle(bundle, catalog, size)
+                    warn('SHA-256 与发布记录不一致。导入继续，完成后可手动启用。')
+                engine = spec['engine']
+                if engine == 'funasr':
+                    if asr_store is None:
+                        raise ValueError('当前入口不支持 FunASR。')
+                    store = asr_store
+                required = ASR_FILES if engine == 'funasr' else TTS_FILES
+                destination = store/'bundles'/engine/fingerprint[:16]
+                cached = (destination/'.verified').is_file() and all((destination/name).is_file() for name in required)
+                if not cached:
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    extract_voice_bundle(bundle, spec, destination, required, fingerprint, update, cancelled)
+                if spec.get('sha256_mismatch'):
+                    index=store/'local_catalog.json'
+                    write_json(index, {**read_json(index, {}), fingerprint:spec})
+                return engine, fingerprint, spec
+        except BadZipFile as error:
+            raise ValueError('ZIP 无法读取或文件校验失败，请检查下载是否完整。') from error
+
+
+def identify_voice_bundle(bundle, catalog, size):
+    files = {entry.filename for entry in bundle.infolist() if not entry.is_dir()}
+    matches = {(spec['engine'], spec['root']) for spec in catalog.values() if all(
+        f"{spec['root']}/{name}" in files for name in (ASR_FILES if spec['engine']=='funasr' else TTS_FILES))}
+    if len(matches) != 1:
+        raise ValueError('无法识别 ZIP 中的语音引擎或运行文件，请选择完整的离线包。')
+    engine, root = matches.pop()
+    return {'engine':engine, 'root':root, 'bytes':size, 'sha256_mismatch':True,
+            'training': engine=='sovits' and all(f'{root}/{name}' in files for name in TRAINING_FILES)}
+
+
+def extract_voice_bundle(bundle, spec, destination, required, fingerprint, update, cancelled):
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix='extract-') as stage:
+        members = list(safe_members(bundle, spec['root']))
+        expanded = sum(item.file_size for item, _ in members)
+        if expanded > shutil.disk_usage(destination.parent).free - (256 << 20):
+            raise ValueError('目标磁盘空间不足，解压至少需要可用空间 %.1f GB。' % (expanded / 1e9))
+        payload = Path(stage) / 'payload'
+        payload.mkdir()
+        total = 0
+        for entry, relative in members:
+            if cancelled():
+                raise CancelledImport('已取消导入。')
+            target = payload / relative
+            if entry.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.open(entry) as material, target.open('xb') as output:
+                for block in iter(lambda: material.read(IO_UNIT), b''):
+                    if cancelled():
+                        raise CancelledImport('已取消导入。')
+                    output.write(block)
+                    total += len(block)
+                    update('正在解压', 35 + total * 64 // max(expanded, 1))
+        if any(not (payload / name).is_file() for name in required):
+            raise ValueError('离线包缺少运行时或模型文件。')
+        (payload / '.verified').write_text(fingerprint, 'ascii')
+        payload.replace(destination)
 
 
 def child_environment(work, port=None):
@@ -208,17 +250,16 @@ def available_loopback_port():
 class PortableVoices:
     def __init__(self, data):
         self.data = data / 'tts'
-        self.bundle_store = self.data
         self.client = httpx.AsyncClient(trust_env=False, follow_redirects=False)
         self.lock = asyncio.Lock()
         self.process = None
         self.owner = None
 
     def installed(self):
-        return {engine:bundle for engine,bundle in installed_bundles(self.bundle_store).items() if engine in NAMES}
+        return {engine:bundle for engine,bundle in installed_bundles(self.data).items() if engine in NAMES}
 
     def activate(self, engine, digest):
-        activate_bundle(self.bundle_store, engine, digest)
+        activate_bundle(self.data, engine, digest)
 
     def custom_voices(self):
         voices = self.data/'voices'

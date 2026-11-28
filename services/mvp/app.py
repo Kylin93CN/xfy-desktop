@@ -20,6 +20,7 @@ from .memory_graph import memory_graph
 from .models import EdgeVoiceName, Role, Settings, StrictModel, VoiceEngine
 from .persona_skill import optimize_persona
 from .runtime import Runtime
+from . import support
 from .voice_jobs import MAX_RECORDING
 
 
@@ -229,6 +230,18 @@ def create_app(root=ROOT, data=None):
     async def reset_settings():
         await runtime.reset_settings()
         return runtime.snapshot()
+
+    @app.get('/v1/support/update')
+    async def check_updates():
+        return await support.check_updates(runtime.root)
+
+    @app.get('/v1/support/diagnostics')
+    async def preview_diagnostics():
+        return support.preview(runtime)
+
+    @app.post('/v1/support/diagnostics')
+    async def upload_diagnostics(body: support.DiagnosticReport):
+        return await support.upload(body)
 
     @app.put('/v1/api-key')
     async def save_key(body:ApiKey):
@@ -474,9 +487,10 @@ def create_app(root=ROOT, data=None):
     async def use_cached_bundle(engine: Literal['breeze', 'sovits', 'funasr'], body: CachedBundle):
         return await runtime.voice_jobs.use_cached(engine, body.sha256)
 
-    @app.put('/v1/tts/import-test')
-    async def voice_import_test(body: Enabled):
-        return await runtime.set_voice_import_test(body.enabled)
+    @app.post('/v1/tts/packages/reset')
+    async def reset_voice_packages():
+        backup = await runtime.reset_voice_packages()
+        return {**runtime.voice_jobs.status(), 'backup':backup}
 
     @app.post('/v1/tts/import')
     async def tts_import(body:LocalPath):

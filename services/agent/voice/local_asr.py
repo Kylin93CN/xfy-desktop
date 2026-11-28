@@ -59,12 +59,13 @@ class LocalASR:
             if not self.allow_project_installation and not self.installed():
                 raise ValueError('请在「语音与模型」导入 FunASR 离线 ZIP。')
             health=self.health(config)
+            if health and not self.allow_project_installation and (self.process is None or self.process.poll() is not None):
+                raise ValueError('本地 FunASR 端口已被其他识别服务占用。')
             if not health:
                 if not self.installed():raise ValueError('请在「语音与模型」导入 FunASR 离线 ZIP。')
                 python, models = self.installation()
                 if not credential_get('local_asr.token'):credential_set('local_asr.token',secrets.token_urlsafe(32))
-                state=Path(config.get('local_asr_state') or self.root/'.runtime/asr-state')
-                state.mkdir(parents=True,exist_ok=True)
+                state=self.root/'.runtime/asr-state';state.mkdir(parents=True,exist_ok=True)
                 self.log=(state/'service.log').open('a',encoding='utf-8')
                 env={k:v for k,v in os.environ.items() if k.upper() in {'PATH','SYSTEMROOT','WINDIR','TEMP','TMP','APPDATA','LOCALAPPDATA','USERPROFILE'}}
                 env.update(PYTHONUTF8='1',PYTHONIOENCODING='utf-8',HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1',MODELSCOPE_OFFLINE='1',

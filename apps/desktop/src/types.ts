@@ -27,10 +27,10 @@ export type Note={text:string;time:string};
 export type Snapshot={roles:Role[];settings:Settings;frames:Record<string,Frame>;run_id:string|null;
   active_role:string|null;paused:boolean;asr_installed:boolean;asr_history:Note[];notices:Note[];key_configured:boolean;auto_memory:boolean};
 export type VoiceJob={id:string;kind:"import"|"train";state:"running"|"done"|"cancelled"|"error";
-  phase:string;progress:number;message?:string;result?:{id?:string;name?:string}};
+  phase:string;progress:number;message?:string;warning?:string;result?:{id?:string;name?:string}};
 export type VoiceStatus={engines:Record<string,{name:string;training:boolean;voice:string;state:'stopped'|'starting'|'running'|'stopping'}>;
-  voices:{id:string;name:string}[];running:string|null;job:VoiceJob|null;asr_installed:boolean;import_test_active:boolean;
-  packages:{sha256:string;engine:'funasr'|'breeze'|'sovits';training:boolean;cached:boolean;active:boolean;quark_url:string}[]};
+  voices:{id:string;name:string}[];running:string|null;job:VoiceJob|null;asr_installed:boolean;
+  packages:{sha256:string;engine:'funasr'|'breeze'|'sovits';training:boolean;cached:boolean;active:boolean;quark_url:string;sha256_mismatch:boolean}[]};
 export type DeepSeekBalance={is_available:boolean;balance_infos:{currency:'CNY'|'USD';total_balance:string}[]};
 export function balanceAmount(row:DeepSeekBalance['balance_infos'][number]) {
   return `${row.currency==='CNY'?'¥':'US$'}${row.total_balance}`;

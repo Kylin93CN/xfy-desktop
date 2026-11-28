@@ -106,6 +106,10 @@ small, .muted { color: var(--muted); line-height: 1.55; }
 .about-panel dl > div + div { border-top: 1px solid var(--border); padding-top: 7px; }
 .about-panel dt { color: var(--muted); }
 .about-panel dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.support-update { display: grid; justify-items: end; gap: 6px; text-align: right; font-weight: 400; }
+.support-update-result { display: grid; justify-items: end; gap: 5px; }
+.support-update-result p { max-width: 42ch; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
+.diagnostics-dialog { width: min(520px,calc(100vw - 32px)); }
 .top-bar { position: sticky; top: 0; z-index: 5; min-height: 56px; padding: 8px clamp(15px, 3vw, 42px); display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--panel); border-bottom: 1px solid var(--border); }
 .top-location, .toolbar, .connection, .status-chip { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
 .top-location { color: var(--muted); font-size: 12px; }
@@ -203,6 +207,7 @@ small, .muted { color: var(--muted); line-height: 1.55; }
 .logs ol { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 .logs time { display: inline-block; margin-right: 9px; color: var(--muted); }
 .empty { display: flex; align-items: center; gap: 10px; }
+.voice-warning { color: var(--danger); font-size: .9rem; }
 
 .theme-options { display: grid; max-width: 535px; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 9px; }
 .theme-options button { display: grid; justify-items: start; justify-content: stretch; gap: 8px; padding: 8px; }

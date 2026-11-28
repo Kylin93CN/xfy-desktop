@@ -8,6 +8,7 @@ import {api} from "./api";
 import type {Appearance} from "./appearance";
 import CommaListInput from "./CommaListInput";
 import CreatorProfileLink from "./CreatorProfileLink";
+import {UpdateCheck} from "./SupportControls";
 import {animationUrl,balanceAmount,edgeVoices,phases,voiceEngines,type AnimationLibrary,type Clip,type DeepSeekBalance,type Phase,type Role,type Settings,type Snapshot,type VoiceEngine,type VoiceStatus} from "./types";
 
 type Report=(message:string,error?:boolean)=>void;
@@ -286,8 +287,8 @@ export function Preferences({state,report,openVoice}:{state:Snapshot;report:Repo
       onCancel={event=>{if(resetting)event.preventDefault();}}>
       <div className="stack">
         <h2 id="reset-title">恢复默认配置？</h2>
-        <p id="reset-description" className="muted">外观、对话模型和语音参数会恢复默认。当前选择的 ASR、TTS 离线包会停用，所有角色的音色会切回 Edge TTS 晓伊。</p>
-        <p className="muted">保留角色、动画、聊天记录、记忆、API Key 和本地语音文件。想从未安装状态开始，请到「语音与模型」选择「测试首次导入」。</p>
+        <p id="reset-description" className="muted">外观、对话模型和语音参数会恢复默认。ASR、TTS 离线包会移到备份目录，所有角色的音色会切回 Edge TTS 晓伊。</p>
+        <p className="muted">保留角色、动画、聊天记录、记忆、API Key 和自训练音色。离线包可在「语音与模型」重新导入。</p>
         {resetError&&<p className="problem" role="alert">{resetError}</p>}
         <div className="actions">
           <button autoFocus type="button" disabled={resetting} onClick={()=>resetDialog.current?.close()}>取消</button>
@@ -305,6 +306,7 @@ export function About({report}:{report:Report}){
     <h2 id="about-title">关于小肥鱼</h2>
     <dl>
       <div><dt>当前版本</dt><dd>{appVersion}</dd></div>
+      <div><dt>在线更新</dt><dd><UpdateCheck/></dd></div>
       <div><dt>抖音主页</dt><dd><CreatorProfileLink report={report}/></dd></div>
     </dl>
   </section>;

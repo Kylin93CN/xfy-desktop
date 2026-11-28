@@ -5,11 +5,11 @@ import {api} from "./api";
 import {edgeVoices,voiceEngines,type Role,type VoiceEngine,type VoiceStatus} from "./types";
 
 const engineNames={breeze:"Breeze TTS 2",sovits:"GPT-SoVITS V2"};
-const initial:VoiceStatus={engines:{},voices:[],job:null,running:null,asr_installed:false,import_test_active:false,packages:[]};
+const initial:VoiceStatus={engines:{},voices:[],job:null,running:null,asr_installed:false,packages:[]};
 const engineState={stopped:'已关闭',starting:'正在启动',running:'运行中',stopping:'正在关闭'};
 
 export default function VoiceCenter({role,onRecording,onApply,report,requestMicrophone}:{role:Role;onRecording:(recording:boolean)=>void;requestMicrophone:()=>Promise<boolean>;
-  onApply:(voice:string)=>Promise<void>;report:(message:string)=>void}) {
+  onApply:(voice:string)=>Promise<void>;report:(message:string,error?:boolean)=>void}) {
   const [status,setStatus]=useState(initial),[working,setWorking]=useState(false),[previewing,setPreviewing]=useState(false);
   const [preview,setPreview]=useState(""),[engine,setEngine]=useState<VoiceEngine>(role.voice.provider),[line,setLine]=useState("你好，我是陪在你身边的小肥鱼。");
   const [edgeName,setEdgeName]=useState(role.voice.edge_name);
@@ -19,6 +19,8 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
   const recorder=useRef<MediaRecorder|null>(null),track=useRef<MediaStream|null>(null),recordTimer=useRef<number|undefined>(undefined);
   const recordingRequest=useRef(0);
   const player=useRef<HTMLAudioElement>(null),objectUrl=useRef("");
+  const resetDialog=useRef<HTMLDialogElement>(null);
+  const [resetError,setResetError]=useState('');
   const available=status.job?.state!=="running";
   const packages=status.packages??[];
   const hasDownloads=packages.some(item=>item.quark_url);
@@ -51,11 +53,15 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
     }catch(error){report((error as Error).message);}finally{setWorking(false);}
   }
 
-  async function toggleImportTest(){
+  async function resetPackages(){
+    setResetError('');
     setWorking(true);
     try{
-      setStatus(await api<VoiceStatus>('/tts/import-test','PUT',{enabled:!status.import_test_active}));
-    }catch(error){report((error as Error).message);}
+      const result=await api<VoiceStatus&{backup:string|null}>('/tts/packages/reset','POST');
+      setStatus(result);
+      resetDialog.current?.close();
+      report(result.backup?`已恢复未安装状态。旧包备份在 data/${result.backup}。`:'已恢复未安装状态。',false);
+    }catch(error){setResetError((error as Error).message);}
     finally{setWorking(false);}
   }
 
@@ -91,12 +97,13 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
   }
 
   function packageActions(engine:string){
-    return packages.filter(item=>item.engine===engine&&(item.quark_url||(item.cached&&!item.active))).map(item=>{
+    return packages.filter(item=>item.engine===engine&&(item.quark_url||(item.cached&&(!item.active||item.sha256_mismatch)))).map(item=>{
       const variant=engine==='sovits'?(item.training?'训练版':'推理版'):'';
       return <div className="actions" key={item.sha256}>
+        {item.cached&&item.sha256_mismatch&&<span className="voice-warning">SHA-256 不匹配</span>}
         {item.cached&&!item.active&&<button type="button" disabled={!available||working||previewing||!!pendingService||!!activating}
           onClick={()=>void activate(engine,item.sha256)}>{activating===item.sha256?'正在启用…':`启用已导入${variant||'包'}`}</button>}
-        {item.quark_url&&<button type="button" onClick={()=>openDownload(item.quark_url)}><Download size={15}/>夸克下载{variant&&` · ${variant}`}</button>}
+        {item.quark_url&&<button type="button" onClick={()=>openDownload(item.quark_url)}><Download size={15}/>夸克下载</button>}
       </div>;
     });
   }
@@ -156,13 +163,11 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
   return <div className="stack">
     <section className="panel">
       <div className="section-head"><h2>本地语音服务</h2><div className="actions">
-        <button type="button" disabled={!available||working||previewing||recording||!!pendingService||!!activating} onClick={()=>void toggleImportTest()}>
-          {status.import_test_active?'退出导入测试':'测试首次导入'}
-        </button>
+        <button type="button" disabled={!available||working||previewing||recording||!!pendingService||!!activating}
+          onClick={()=>{setResetError('');resetDialog.current?.showModal();}}>恢复未安装状态</button>
         <button disabled={!available||working||!!pendingService||!!activating} onClick={()=>void importPackage()}><FileArchive size={17}/>导入 ZIP</button>
       </div></div>
       <p className="muted">{hasDownloads?'从夸克网盘下载原始 ZIP 后导入，软件会校验并解压。':'夸克网盘下载地址待发布。已有 FunASR 或 TTS ZIP 可直接导入。'}</p>
-      {status.import_test_active&&<p className="service-state" role="status">首次导入测试中。语音包会解压到临时目录。退出测试后恢复原语音包，并清理本轮测试文件。</p>}
       <div className="engines">{Object.entries(engineNames).map(([id,label])=>{
         const installed=status.engines[id];
         const phase=pendingService?.id===id?(pendingService.enabled?'starting':'stopping'):installed?.state;
@@ -185,8 +190,17 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
       {status.job&&<div className="job" role="status"><strong>{status.job.kind==='train'?'音色训练':'语音包导入'} · {status.job.phase}</strong>
         <progress max={100} value={status.job.progress} aria-label="语音任务进度"/>
         {status.job.message&&<p className="problem">{status.job.message}</p>}
+        {status.job.warning&&<p className="voice-warning">{status.job.warning}</p>}
         {status.job.state==='running'&&<button className="secondary" onClick={()=>void api('/tts/cancel','POST').catch(error=>report(error.message))}>取消任务</button>}
       </div>}
+      <dialog className="permission-dialog" ref={resetDialog} aria-labelledby="voice-reset-title" onCancel={event=>{if(working)event.preventDefault();}}>
+        <div className="stack"><h2 id="voice-reset-title">恢复语音包的未安装状态？</h2>
+          <p className="muted">现有 ASR、TTS 离线包会移到本机备份目录。下次导入 ZIP 会重新校验并解压到正式安装目录。</p>
+          {resetError&&<p className="problem" role="alert">{resetError}</p>}
+          <div className="actions"><button autoFocus type="button" disabled={working} onClick={()=>resetDialog.current?.close()}>取消</button>
+            <button className="danger" type="button" disabled={working} onClick={()=>void resetPackages()}>{working?'正在备份…':'确认恢复'}</button></div>
+        </div>
+      </dialog>
     </section>
     <section className="panel">
       <div className="section-head"><h2>试听</h2><span className="muted">{role.persona.identity.name}</span></div>

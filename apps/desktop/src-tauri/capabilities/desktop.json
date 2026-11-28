@@ -9,6 +9,7 @@
     "allow-open-animation-directory",
     "allow-open-creator-profile",
     "allow-open-voice-download",
+    "allow-open-project-release",
     "allow-get-mic-permission",
     "allow-set-mic-permission"
   ],

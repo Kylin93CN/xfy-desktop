@@ -162,6 +162,22 @@ fn open_voice_download(url: String) -> Result<(), String> {
     open_in_browser(&parsed)
 }
 
+#[tauri::command]
+fn open_project_release(url: String) -> Result<(), String> {
+    let parsed = tauri::Url::parse(&url).map_err(|_| "发布地址无效")?;
+    let path = parsed.path().to_ascii_lowercase();
+    let allowed = match parsed.host_str() {
+        Some("images.520ai.tech") => path.starts_with("/xfy-desktop/"),
+        Some("github.com") => path == "/kylin93cn/xfy-desktop/releases" || path.starts_with("/kylin93cn/xfy-desktop/releases/"),
+        _ => false,
+    };
+    if !allowed || parsed.scheme() != "https" || !parsed.username().is_empty()
+        || parsed.password().is_some() || parsed.port().is_some() {
+        return Err("发布地址无效".into());
+    }
+    open_in_browser(&parsed)
+}
+
 fn open_in_browser(parsed: &tauri::Url) -> Result<(), String> {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let action: Vec<u16> = "open\0".encode_utf16().collect();
@@ -177,7 +193,7 @@ fn main(){
         .invoke_handler(tauri::generate_handler![
             sync_role_windows, mvp_files::pick_local_path, mvp_files::open_animation_directory,
             microphone::get_mic_permission, microphone::set_mic_permission, exit_desktop, open_creator_profile,
-            pet_menu::open_pet_menu, pet_menu::current_pet_menu, pet_menu::close_pet_menu, open_voice_download
+            pet_menu::open_pet_menu, pet_menu::current_pet_menu, pet_menu::close_pet_menu, open_voice_download, open_project_release
         ])
         .setup(|app|{
             let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize()?;
