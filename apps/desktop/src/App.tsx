@@ -5,13 +5,12 @@ import {listen} from "@tauri-apps/api/event";
 import {getCurrentWindow} from "@tauri-apps/api/window";
 import {api} from "./api";
 import {useAppearance,type Theme} from "./appearance";
-import CreatorProfileLink from "./CreatorProfileLink";
 import {useDesktopConnection} from "./desktopConnection";
 import HomeOverview from "./HomeOverview";
 import MemoryGraphPanel from "./MemoryGraphPanel";
 import Microphone from "./Microphone";
 import {MicrophoneDialog,useMicrophoneAccess} from "./microphoneAccess";
-import {Animations,Preferences,Roles,useClips} from "./Panels";
+import {About,Animations,Preferences,Roles,useClips} from "./Panels";
 import {phases,type Role,type Snapshot} from "./types";
 import VoiceCenter from "./VoiceCenter";
 
@@ -208,8 +207,7 @@ export default function App() {
         </button>)}
       </div>}
       <footer className="sidebar-foot">
-        <div><Monitor size={16}/><span>Windows 桌面端</span></div>
-        <CreatorProfileLink report={report}/>
+        <Monitor size={16}/><span>Windows 桌面端</span>
       </footer>
     </aside>
     <div className="workspace">
@@ -256,11 +254,15 @@ export default function App() {
             await api('/roles','PUT',{...role,voice:{...role.voice,provider:'gpt_sovits',custom_id:id}});
             report('已将训练音色应用到当前角色。',false);
           }}/>}
-          {section==='settings'&&<><Preferences state={state} report={report} openVoice={()=>navigate('voice')}/><div className="two-column logs">
-            {[{title:"最近识别（最多 10 条）",notes:state.asr_history},{title:"运行日志",notes:state.notices}].map(group=><section key={group.title} className="card"><h2>{group.title}</h2>
-              {group.notes.length?<ol>{group.notes.map((entry,index)=><li key={`${entry.time}-${index}`}><time>{new Date(entry.time).toLocaleTimeString()}</time>{entry.text}</li>)}</ol>:<p className="muted">暂无记录</p>}
-            </section>)}
-          </div></>}
+          {section==='settings'&&<div className="stack">
+            <Preferences state={state} report={report} openVoice={()=>navigate('voice')}/>
+            <div className="two-column logs">
+              {[{title:"最近识别（最多 10 条）",notes:state.asr_history},{title:"运行日志",notes:state.notices}].map(group=><section key={group.title} className="card"><h2>{group.title}</h2>
+                {group.notes.length?<ol>{group.notes.map((entry,index)=><li key={`${entry.time}-${index}`}><time>{new Date(entry.time).toLocaleTimeString()}</time>{entry.text}</li>)}</ol>:<p className="muted">暂无记录</p>}
+              </section>)}
+            </div>
+            <About report={report}/>
+          </div>}
         </>}
       </main>
     </div>

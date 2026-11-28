@@ -209,8 +209,6 @@ export function Animations({role,clips,categories,report,refresh}:{role:Role;cli
 }
 
 export function Preferences({state,report,openVoice}:{state:Snapshot;report:Report;openVoice:()=>void}){
-  const [appVersion,setAppVersion]=useState(packageVersion);
-  useEffect(()=>{if(isTauri())void getVersion().then(setAppVersion).catch(()=>{});},[]);
   const [value,setValue]=useState(state.settings),[key,setKey]=useState('');
   const [configured,setConfigured]=useState(state.key_configured);
   const [balance,setBalance]=useState<DeepSeekBalance>();
@@ -269,12 +267,17 @@ export function Preferences({state,report,openVoice}:{state:Snapshot;report:Repo
         <label>无语音气泡时长（秒）<input type="number" min={0} value={value.bubble_seconds} onChange={event=>update({bubble_seconds:event.target.valueAsNumber})}/></label></div>
       <button onClick={()=>void api('/settings','PUT',{...value,appearance:state.settings.appearance}).then(()=>report('设置已保存。',false)).catch(error=>report(error.message))}>保存设置</button>
     </section>
-    <section className="panel about-panel" aria-labelledby="about-title">
-      <h2 id="about-title">关于小肥鱼</h2>
-      <dl>
-        <div><dt>当前版本</dt><dd>{appVersion}</dd></div>
-        <div><dt>抖音主页</dt><dd><CreatorProfileLink report={report}/></dd></div>
-      </dl>
-    </section>
   </div>;
+}
+
+export function About({report}:{report:Report}){
+  const [appVersion,setAppVersion]=useState(packageVersion);
+  useEffect(()=>{if(isTauri())void getVersion().then(setAppVersion).catch(()=>{});},[]);
+  return <section className="panel about-panel" aria-labelledby="about-title">
+    <h2 id="about-title">关于小肥鱼</h2>
+    <dl>
+      <div><dt>当前版本</dt><dd>{appVersion}</dd></div>
+      <div><dt>抖音主页</dt><dd><CreatorProfileLink report={report}/></dd></div>
+    </dl>
+  </section>;
 }
