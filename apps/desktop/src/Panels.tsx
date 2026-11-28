@@ -7,6 +7,7 @@ import {Clock3,FolderOpen,Moon,Play,Plus,RefreshCw,Sparkles,Sun,Upload} from "lu
 import {api} from "./api";
 import type {Appearance} from "./appearance";
 import CommaListInput from "./CommaListInput";
+import CreatorProfileLink from "./CreatorProfileLink";
 import {animationUrl,balanceAmount,edgeVoices,phases,voiceEngines,type AnimationLibrary,type Clip,type DeepSeekBalance,type Phase,type Role,type Settings,type Snapshot,type VoiceEngine,type VoiceStatus} from "./types";
 
 type Report=(message:string,error?:boolean)=>void;
@@ -268,6 +269,12 @@ export function Preferences({state,report,openVoice}:{state:Snapshot;report:Repo
         <label>无语音气泡时长（秒）<input type="number" min={0} value={value.bubble_seconds} onChange={event=>update({bubble_seconds:event.target.valueAsNumber})}/></label></div>
       <button onClick={()=>void api('/settings','PUT',{...value,appearance:state.settings.appearance}).then(()=>report('设置已保存。',false)).catch(error=>report(error.message))}>保存设置</button>
     </section>
-    <section className="panel about-panel" aria-label="关于小肥鱼"><h2>关于小肥鱼</h2><dl><dt>当前版本</dt><dd>{appVersion}</dd></dl></section>
+    <section className="panel about-panel" aria-labelledby="about-title">
+      <h2 id="about-title">关于小肥鱼</h2>
+      <dl>
+        <div><dt>当前版本</dt><dd>{appVersion}</dd></div>
+        <div><dt>抖音主页</dt><dd><CreatorProfileLink report={report}/></dd></div>
+      </dl>
+    </section>
   </div>;
 }

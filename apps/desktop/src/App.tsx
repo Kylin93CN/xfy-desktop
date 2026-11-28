@@ -1,10 +1,11 @@
 import {useCallback,useEffect,useRef,useState} from "react";
-import {Bot,ChevronRight,ExternalLink,Fish,Film,House,Mic,MicOff,Monitor,Orbit,MessagesSquare,Plus,Radio,Settings2,Square,Volume2,X} from "lucide-react";
+import {Bot,ChevronRight,CircleHelp,Fish,Film,House,Mic,MicOff,Monitor,Orbit,MessagesSquare,Plus,Radio,Settings2,Square,Volume2,X} from "lucide-react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
 import {getCurrentWindow} from "@tauri-apps/api/window";
 import {api} from "./api";
 import {useAppearance,type Theme} from "./appearance";
+import CreatorProfileLink from "./CreatorProfileLink";
 import {useDesktopConnection} from "./desktopConnection";
 import HomeOverview from "./HomeOverview";
 import MemoryGraphPanel from "./MemoryGraphPanel";
@@ -27,8 +28,6 @@ type Section=typeof sections[number]["id"];
 type Notice={text:string;error:boolean};
 type AudioEvent={id:string;run_id:string};
 type Turn={role:string;content:string};
-const creatorProfile='https://www.douyin.com/user/MS4wLjABAAAAlKfSDdOeg80RktMqXcJ16EwpRk7JkC66WtI05Oa9wqudDlXTd0g8Tj8G7VAzqeiq?from_tab_name=main';
-
 function setNativeTheme(theme:Theme){
   if(isTauri())void getCurrentWindow().setTheme(theme).catch(()=>{});
 }
@@ -210,10 +209,7 @@ export default function App() {
       </div>}
       <footer className="sidebar-foot">
         <div><Monitor size={16}/><span>Windows 桌面端</span></div>
-        <a href={creatorProfile} target="_blank" rel="noopener noreferrer" onClick={event=>{
-          if(!isTauri())return;
-          event.preventDefault();void invoke('open_creator_profile',{url:creatorProfile}).catch(problem=>report(String(problem)));
-        }}><ExternalLink size={16}/><span>我的抖音主页</span></a>
+        <CreatorProfileLink report={report}/>
       </footer>
     </aside>
     <div className="workspace">
@@ -229,7 +225,21 @@ export default function App() {
         {state?.run_id&&<button onClick={()=>void api('/stop','POST').catch(error=>report(error.message))}><Square size={15}/>停止对话</button>}
       </div></header>
       <main className="mvp-main">
-        <div className="page-heading"><div><h1>{section==='home'?'桌面总览':page.title}</h1><p>{page.description}</p></div>
+        <div className="page-heading"><div>
+          <div className="page-title"><h1>{section==='home'?'桌面总览':page.title}</h1>
+            {section==='memory'&&<button className="memory-guide-button" type="button" popoverTarget="memory-guide"
+              aria-label="记忆图谱使用说明" title="记忆图谱使用说明"><CircleHelp size={18} aria-hidden="true"/></button>}
+          </div>
+          <p>{page.description}</p>
+          {section==='memory'&&<section className="memory-guide" id="memory-guide" popover="auto" aria-labelledby="memory-guide-title">
+            <h2 id="memory-guide-title">哪些对话会被记住？</h2>
+            <ul>
+              <li>先开启「自动提取长期记忆」，再和主角色小肥鱼对话。打字和语音都可以。</li>
+              <li>可说「记住，我用浅色主题」，也可直接表达偏好，例如「我喜欢简短的回答」。</li>
+              <li>小肥鱼成功回复后，符合规则的内容会出现在图谱中。点选节点可以查看原话、编辑或删除。</li>
+            </ul>
+          </section>}
+        </div>
           {(section==='roles'||section==='home')&&state&&<button className="primary" disabled={state.roles.length>=8} onClick={()=>{
             setNewName('');setNewRoleError('');addDialog.current?.showModal();
           }}><Plus size={16}/>新增角色</button>}</div>
