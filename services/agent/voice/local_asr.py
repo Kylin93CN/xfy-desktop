@@ -17,6 +17,7 @@ class LocalASR:
     def __init__(self,root,bundle):
         self.root=Path(root);self.process=None;self.ready=False;self.instance=None;self.lock=threading.Lock();self.log=None;self.generation=0
         self.bundle=bundle
+        self.allow_project_installation=True
 
     def url(self,config):
         return 'http://127.0.0.1:'+str(config.get('local_asr_port',17434))
@@ -25,10 +26,15 @@ class LocalASR:
         bundle=self.bundle()
         if bundle:
             return bundle['path']/'runtime/python.exe',bundle['path']/'models/funasr'
+        if not self.allow_project_installation:
+            return None
         return self.root/'.runtime/asr/Scripts/python.exe',self.root/'models/funasr'
 
     def installed(self):
-        python, models = self.installation()
+        installation = self.installation()
+        if installation is None:
+            return False
+        python, models = installation
         return python.is_file() and all((models/'final'/name).is_file() for name in MODEL_FILES)
 
     def headers(self):
@@ -50,12 +56,15 @@ class LocalASR:
         with self.lock:
             if generation!=self.generation:raise ValueError('本地 ASR 请求已取消。')
             if self.ready:return
+            if not self.allow_project_installation and not self.installed():
+                raise ValueError('请在「语音与模型」导入 FunASR 离线 ZIP。')
             health=self.health(config)
             if not health:
                 if not self.installed():raise ValueError('请在「语音与模型」导入 FunASR 离线 ZIP。')
                 python, models = self.installation()
                 if not credential_get('local_asr.token'):credential_set('local_asr.token',secrets.token_urlsafe(32))
-                state=self.root/'.runtime/asr-state';state.mkdir(parents=True,exist_ok=True)
+                state=Path(config.get('local_asr_state') or self.root/'.runtime/asr-state')
+                state.mkdir(parents=True,exist_ok=True)
                 self.log=(state/'service.log').open('a',encoding='utf-8')
                 env={k:v for k,v in os.environ.items() if k.upper() in {'PATH','SYSTEMROOT','WINDIR','TEMP','TMP','APPDATA','LOCALAPPDATA','USERPROFILE'}}
                 env.update(PYTHONUTF8='1',PYTHONIOENCODING='utf-8',HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1',MODELSCOPE_OFFLINE='1',

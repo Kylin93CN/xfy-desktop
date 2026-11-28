@@ -29,7 +29,7 @@ export type Snapshot={roles:Role[];settings:Settings;frames:Record<string,Frame>
 export type VoiceJob={id:string;kind:"import"|"train";state:"running"|"done"|"cancelled"|"error";
   phase:string;progress:number;message?:string;result?:{id?:string;name?:string}};
 export type VoiceStatus={engines:Record<string,{name:string;training:boolean;voice:string;state:'stopped'|'starting'|'running'|'stopping'}>;
-  voices:{id:string;name:string}[];running:string|null;job:VoiceJob|null;asr_installed:boolean;
+  voices:{id:string;name:string}[];running:string|null;job:VoiceJob|null;asr_installed:boolean;import_test_active:boolean;
   packages:{sha256:string;engine:'funasr'|'breeze'|'sovits';training:boolean;cached:boolean;active:boolean;quark_url:string}[]};
 export type DeepSeekBalance={is_available:boolean;balance_infos:{currency:'CNY'|'USD';total_balance:string}[]};
 export function balanceAmount(row:DeepSeekBalance['balance_infos'][number]) {

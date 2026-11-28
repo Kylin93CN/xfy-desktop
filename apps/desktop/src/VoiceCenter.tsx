@@ -5,7 +5,7 @@ import {api} from "./api";
 import {edgeVoices,voiceEngines,type Role,type VoiceEngine,type VoiceStatus} from "./types";
 
 const engineNames={breeze:"Breeze TTS 2",sovits:"GPT-SoVITS V2"};
-const initial:VoiceStatus={engines:{},voices:[],job:null,running:null,asr_installed:false,packages:[]};
+const initial:VoiceStatus={engines:{},voices:[],job:null,running:null,asr_installed:false,import_test_active:false,packages:[]};
 const engineState={stopped:'已关闭',starting:'正在启动',running:'运行中',stopping:'正在关闭'};
 
 export default function VoiceCenter({role,onRecording,onApply,report,requestMicrophone}:{role:Role;onRecording:(recording:boolean)=>void;requestMicrophone:()=>Promise<boolean>;
@@ -49,6 +49,14 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
       const job=await api<NonNullable<VoiceStatus['job']>>('/tts/import','POST',{path});
       setStatus(value=>({...value,job}));
     }catch(error){report((error as Error).message);}finally{setWorking(false);}
+  }
+
+  async function toggleImportTest(){
+    setWorking(true);
+    try{
+      setStatus(await api<VoiceStatus>('/tts/import-test','PUT',{enabled:!status.import_test_active}));
+    }catch(error){report((error as Error).message);}
+    finally{setWorking(false);}
   }
 
   async function listen(){
@@ -147,8 +155,14 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
 
   return <div className="stack">
     <section className="panel">
-      <div className="section-head"><h2>本地语音服务</h2><button disabled={!available||working||!!pendingService||!!activating} onClick={()=>void importPackage()}><FileArchive size={17}/>导入 ZIP</button></div>
+      <div className="section-head"><h2>本地语音服务</h2><div className="actions">
+        <button type="button" disabled={!available||working||previewing||recording||!!pendingService||!!activating} onClick={()=>void toggleImportTest()}>
+          {status.import_test_active?'退出导入测试':'测试首次导入'}
+        </button>
+        <button disabled={!available||working||!!pendingService||!!activating} onClick={()=>void importPackage()}><FileArchive size={17}/>导入 ZIP</button>
+      </div></div>
       <p className="muted">{hasDownloads?'从夸克网盘下载原始 ZIP 后导入，软件会校验并解压。':'夸克网盘下载地址待发布。已有 FunASR 或 TTS ZIP 可直接导入。'}</p>
+      {status.import_test_active&&<p className="service-state" role="status">首次导入测试中。语音包会解压到临时目录。退出测试后恢复原语音包，并清理本轮测试文件。</p>}
       <div className="engines">{Object.entries(engineNames).map(([id,label])=>{
         const installed=status.engines[id];
         const phase=pendingService?.id===id?(pendingService.enabled?'starting':'stopping'):installed?.state;

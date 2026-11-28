@@ -64,6 +64,61 @@ class OfflineImportTests(unittest.TestCase):
 
 
 class DesktopApiTests(unittest.TestCase):
+    def test_first_import_ignores_original_cache_and_restores_it_on_exit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            archive_path=root/'fixture.zip'
+            with ZipFile(archive_path,'w') as archive:
+                for name in TTS_FILES:
+                    archive.writestr(f'fixture/{name}',name)
+            digest=hashlib.sha256(archive_path.read_bytes()).hexdigest()
+            catalog={digest:{'engine':'breeze','root':'fixture','bytes':archive_path.stat().st_size,'training':False}}
+            catalog_path=root/'catalog.json'
+            catalog_path.write_text(json.dumps(catalog),encoding='utf-8')
+            app=create_app(data=root/'data')
+            runtime=app.state.runtime
+            runtime.asr.local.root=root
+            for name in ('.runtime/asr/Scripts/python.exe',*(f'models/funasr/final/{Path(name).name}' for name in ASR_FILES if '/final/' in name)):
+                path=root/name
+                path.parent.mkdir(parents=True,exist_ok=True)
+                path.touch()
+            install_archive(archive_path,runtime.portable.data,lambda *_:None,lambda:False,catalog)
+            activate_bundle(runtime.portable.data,'breeze',digest)
+            original=runtime.portable.data/'bundles'/'breeze'/digest[:16]
+
+            with patch('services.mvp.bundles.CATALOG',catalog_path), TestClient(app) as client:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                normal=client.get('/v1/tts/status').json()
+                self.assertTrue(normal['asr_installed'])
+                self.assertTrue(normal['packages'][0]['active'])
+                mode='/v1/tts/import-test'
+                fresh=client.put(mode,json={'enabled':True}).json()
+                self.assertTrue(fresh['import_test_active'])
+                self.assertFalse(fresh['asr_installed'])
+                self.assertFalse(fresh['packages'][0]['cached'])
+                self.assertEqual(client.post('/v1/asr/prepare').status_code,400)
+                self.assertEqual(client.post('/v1/tts/preview',json={'engine':'breeze','text':'测试'}).status_code,400)
+
+                workspace=Path(runtime.voice_import_workspace.name)
+                test_copy=runtime.portable.bundle_store/'bundles'/'breeze'/digest[:16]
+                self.assertEqual(client.post('/v1/tts/import',json={'path':str(archive_path)}).status_code,200)
+                for _ in range(100):
+                    result=client.get('/v1/tts/status').json()
+                    if result['job']['state']!='running':
+                        break
+                    time.sleep(.02)
+                self.assertEqual(result['job']['state'],'done')
+                self.assertTrue(result['packages'][0]['active'])
+                self.assertEqual((test_copy/'app.py').read_text(),'app.py')
+
+                restored=client.put(mode,json={'enabled':False}).json()
+                self.assertFalse(restored['import_test_active'])
+                self.assertTrue(restored['asr_installed'])
+                self.assertTrue(restored['packages'][0]['active'])
+                self.assertTrue((original/'app.py').is_file())
+                self.assertTrue(archive_path.is_file())
+                self.assertFalse(workspace.exists())
+
     def test_reset_clears_package_selection_and_resets_voice_without_removing_data(self):
         with tempfile.TemporaryDirectory() as temporary:
             app=create_app(data=temporary)

@@ -85,7 +85,8 @@ class VoiceJobs:
 
     def status(self):
         return {**self.voices.status(), 'job':self.current, 'asr_installed':self.runtime.asr.installed(),
-                'packages': package_options(self.voices.data, self.runtime.asr_store)}
+                'packages': package_options(self.voices.bundle_store, self.runtime.asr_store),
+                'import_test_active': self.runtime.voice_import_workspace is not None}
 
     @asynccontextmanager
     async def change_packages(self):
@@ -99,7 +100,7 @@ class VoiceJobs:
 
     async def use_cached(self, engine, digest):
         async with self.change_packages():
-            options = package_options(self.voices.data, self.runtime.asr_store)
+            options = package_options(self.voices.bundle_store, self.runtime.asr_store)
             if not any(item['engine'] == engine and item['sha256'] == digest and item['cached'] for item in options):
                 raise ValueError('本地语音包缺少文件，请重新导入 ZIP。')
             if engine == 'funasr':
@@ -139,7 +140,7 @@ class VoiceJobs:
 
     def import_zip(self, path):
         async def perform():
-            engine, fingerprint, spec = await asyncio.to_thread(install_archive, path, self.voices.data,
+            engine, fingerprint, spec = await asyncio.to_thread(install_archive, path, self.voices.bundle_store,
                                                                 self.update, self.cancelled.is_set, asr_store=self.runtime.asr_store)
             self.check()
             if engine=='funasr':

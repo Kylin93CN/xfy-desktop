@@ -199,19 +199,26 @@ def child_environment(work, port=None):
     return system
 
 
+def available_loopback_port():
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        return listener.getsockname()[1]
+
+
 class PortableVoices:
     def __init__(self, data):
         self.data = data / 'tts'
+        self.bundle_store = self.data
         self.client = httpx.AsyncClient(trust_env=False, follow_redirects=False)
         self.lock = asyncio.Lock()
         self.process = None
         self.owner = None
 
     def installed(self):
-        return {engine:bundle for engine,bundle in installed_bundles(self.data).items() if engine in NAMES}
+        return {engine:bundle for engine,bundle in installed_bundles(self.bundle_store).items() if engine in NAMES}
 
     def activate(self, engine, digest):
-        activate_bundle(self.data, engine, digest)
+        activate_bundle(self.bundle_store, engine, digest)
 
     def custom_voices(self):
         voices = self.data/'voices'
@@ -281,9 +288,7 @@ class PortableVoices:
         await self.stop()
         root = spec['path']
         python = root/'runtime/python.exe'
-        with socket.socket() as reserve:
-            reserve.bind(('127.0.0.1', 0))
-            port = reserve.getsockname()[1]
+        port = available_loopback_port()
         url = f'http://127.0.0.1:{port}'
         args = [str(python), '-B', '-u', str(Path(__file__).with_name('bundle_runner.py')), str(root)]
         if voice:

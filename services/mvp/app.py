@@ -474,6 +474,10 @@ def create_app(root=ROOT, data=None):
     async def use_cached_bundle(engine: Literal['breeze', 'sovits', 'funasr'], body: CachedBundle):
         return await runtime.voice_jobs.use_cached(engine, body.sha256)
 
+    @app.put('/v1/tts/import-test')
+    async def voice_import_test(body: Enabled):
+        return await runtime.set_voice_import_test(body.enabled)
+
     @app.post('/v1/tts/import')
     async def tts_import(body:LocalPath):
         return runtime.voice_jobs.import_zip(body.path)
