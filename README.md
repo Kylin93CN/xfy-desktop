@@ -4,7 +4,7 @@
 
 ## 首次运行
 
-从 [GitHub Releases](https://github.com/Kylin93CN/xfy-desktop/releases) 下载便携 ZIP，完整解压后双击 `xfy-desktop.exe`。Windows 10/11 64 位使用 x64 包。Windows 10 32 位可使用从 0.1.1 起构建的 x86 包，支持桌宠、文字对话、记忆、Edge TTS 和 Windows 系统音色。FunASR 语音识别、Breeze TTS 2、GPT-SoVITS 和音色训练使用 x64 包。
+从 [GitHub Releases](https://github.com/Kylin93CN/xfy-desktop/releases) 下载 Windows 10/11 64 位便携 ZIP。完整解压后双击 `xfy-desktop.exe`。v0.1.1 提供 x64 包和 SHA-256 校验文件。
 
 0.1.1 起会在启动时自动检查 Microsoft Edge WebView2 Runtime。缺少时选择「是」，即可从微软下载并安装。也可以双击便携包内的 `Check-WebView2.cmd` 单独检查。需要手动安装时，可使用微软的 Evergreen 安装程序。 [微软 WebView2 下载页](https://developer.microsoft.com/microsoft-edge/webview2/)
 
