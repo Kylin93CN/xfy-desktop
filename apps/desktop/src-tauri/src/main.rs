@@ -179,6 +179,17 @@ fn open_project_release(url: String) -> Result<(), String> {
     open_in_browser(&parsed)
 }
 
+#[tauri::command]
+fn open_setup_resource(resource: &str) -> Result<(), String> {
+    let target = match resource {
+        "animations" => "https://codeload.github.com/MerZlin/dsh-pet-indesktop/zip/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e",
+        "windows-voice" => "ms-settings:speech",
+        _ => return Err("未知的安装资源。".into()),
+    };
+    let url = tauri::Url::parse(target).map_err(|_| "安装资源地址无效。")?;
+    open_in_browser(&url)
+}
+
 fn open_in_browser(parsed: &tauri::Url) -> Result<(), String> {
     use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
     let action: Vec<u16> = "open\0".encode_utf16().collect();
@@ -207,7 +218,8 @@ fn main(){
         .invoke_handler(tauri::generate_handler![
             sync_role_windows, mvp_files::pick_local_path, mvp_files::open_animation_directory,
             microphone::get_mic_permission, microphone::set_mic_permission, exit_desktop, open_creator_profile,
-            pet_menu::open_pet_menu, pet_menu::current_pet_menu, pet_menu::close_pet_menu, open_voice_download, open_project_release
+            pet_menu::open_pet_menu, pet_menu::current_pet_menu, pet_menu::close_pet_menu, open_voice_download, open_project_release,
+            webview2_setup::webview2_version, webview2_setup::install_webview2, open_setup_resource
         ])
         .setup(|app|{
             let root=desktop_root()?;

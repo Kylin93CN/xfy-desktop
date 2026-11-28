@@ -10,6 +10,9 @@
     "allow-open-creator-profile",
     "allow-open-voice-download",
     "allow-open-project-release",
+    "allow-webview2-version",
+    "allow-install-webview2",
+    "allow-open-setup-resource",
     "allow-get-mic-permission",
     "allow-set-mic-permission"
   ],

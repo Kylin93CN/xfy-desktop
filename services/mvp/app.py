@@ -2,7 +2,10 @@ import asyncio
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
+import platform
 import secrets
+import struct
+import sys
 from typing import Literal
 
 from fastapi import FastAPI, File, Form, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
@@ -15,6 +18,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from services.agent.animations import MAX_UPLOAD
 from services.agent.providers.base import ProviderError, credential_get, credential_set
 from services.agent.memory.service import TYPES
+from services.agent.voice.tts import WindowsTTS
 from .backups import ChatBackup, MemoryBackup, export_chat, export_memory, import_chat, import_memory, read_backup
 from .memory_graph import memory_graph
 from .models import EdgeVoiceName, Role, Settings, StrictModel, VoiceEngine
@@ -160,6 +164,16 @@ def create_app(root=ROOT, data=None):
     @app.get('/v1/state')
     async def state(role_id:str=''):
         return runtime.snapshot(role_id)
+
+    @app.get('/v1/install/environment')
+    async def install_environment():
+        defaults = set(runtime.animations.config().get('default_dsh_animations', {}).values())
+        available = {clip['id'] for clip in runtime.animations.dsh_clips()}
+        windows_voice = await WindowsTTS().health() if os.name == 'nt' else {'available':False}
+        return {'python':platform.python_version(), 'bits':struct.calcsize('P')*8,
+                'bundled_python':Path(sys.executable).resolve().parent==(runtime.root/'runtime').resolve(),
+                'windows_voice':windows_voice['available'], 'default_animations':len(defaults),
+                'available_defaults':len(defaults & available)}
 
     @app.websocket('/v1/events')
     async def events(socket:WebSocket, role_id:str=''):

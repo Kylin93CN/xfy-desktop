@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-webview2-version"
+description = "Enables the webview2_version command without any pre-configured scope."
+commands.allow = ["webview2_version"]
+
+[[permission]]
+identifier = "deny-webview2-version"
+description = "Denies the webview2_version command without any pre-configured scope."
+commands.deny = ["webview2_version"]

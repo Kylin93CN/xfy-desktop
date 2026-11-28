@@ -1,4 +1,4 @@
-use std::{os::windows::process::CommandExt, path::PathBuf, process::Command};
+use std::{os::windows::process::CommandExt, path::PathBuf, process::Command, sync::Mutex};
 use webview2_com::{take_pwstr, Microsoft::Web::WebView2::Win32::GetAvailableCoreWebView2BrowserVersionString};
 use windows_core::{PCWSTR, PWSTR};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -25,6 +25,22 @@ fn install() -> bool {
         .creation_flags(0x08000000)
         .status()
         .is_ok_and(|status| status.success())
+}
+
+#[tauri::command]
+pub fn webview2_version() -> Option<String> {
+    available_version()
+}
+
+#[tauri::command]
+pub async fn install_webview2() -> Result<String, String> {
+    static INSTALLING: Mutex<()> = Mutex::new(());
+    tauri::async_runtime::spawn_blocking(|| {
+        let _installation = INSTALLING.try_lock().map_err(|_| "WebView2 正在安装。".to_string())?;
+        if let Some(version) = available_version() { return Ok(version); }
+        install();
+        available_version().ok_or_else(|| "WebView2 下载或安装未完成。请检查网络，再重新尝试。".to_string())
+    }).await.map_err(|_| "无法启动 WebView2 安装。".to_string())?
 }
 
 pub fn check_or_install(check_only: bool) -> bool {

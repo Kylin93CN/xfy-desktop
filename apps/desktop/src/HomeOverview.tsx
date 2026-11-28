@@ -1,15 +1,12 @@
-import {useEffect,useState,type ReactNode} from 'react';
+import {useState,type ReactNode} from 'react';
 import {
   Activity, ArrowRight, ArrowUpRight, AudioLines, Bot, ChevronRight, CircleDot,
-  MessageCircle, Mic, Monitor, ScanLine, Server, Volume2, Waves,
+  Mic, Monitor, Volume2,
 } from 'lucide-react';
-import {api} from './api';
-import {animationUrl,edgeVoices,isSystemVoice,phases,voiceEngines,type Clip,type Phase,type Role,type Snapshot,type VoiceStatus} from './types';
+import {animationUrl,edgeVoices,isSystemVoice,phases,voiceEngines,type Clip,type Phase,type Role,type Snapshot} from './types';
 import './home-overview.css';
 
 const previewPhases=[{name:'idle',Icon:CircleDot},{name:'listening',Icon:Mic},{name:'thinking',Icon:Activity},{name:'speaking',Icon:AudioLines}] as const;
-const serviceNames={breeze:'Breeze TTS 2',sovits:'GPT-SoVITS V2'};
-const serviceStates={stopped:'已关闭',starting:'启动中',running:'运行中',stopping:'关闭中'};
 
 function VoiceRow({icon,name,detail,status,active}:{icon:ReactNode;name:string;detail:string;status:string;active:boolean}){
   return <div className="home-voice-row">
@@ -22,15 +19,7 @@ function VoiceRow({icon,name,detail,status,active}:{icon:ReactNode;name:string;d
 export default function HomeOverview({state,role,clips,micOn,onSelect,onNavigate}:{
   state:Snapshot;role:Role;clips:Clip[];micOn:boolean;onSelect:(id:string)=>void;onNavigate:(page:'roles'|'animations'|'voice'|'settings')=>void;
 }){
-  const [services,setServices]=useState<VoiceStatus>();
   const [phase,setPhase]=useState<Phase>('idle');
-  useEffect(()=>{
-    let current=true;
-    const update=()=>void api<VoiceStatus>('/tts/status').then(value=>{if(current)setServices(value);}).catch(()=>{});
-    update();
-    const timer=window.setInterval(update,3000);
-    return ()=>{current=false;window.clearInterval(timer);};
-  },[]);
 
   const clip=clips.find(item=>item.enabled&&item.id===role.animations[phase]);
   const edgeName=edgeVoices[role.voice.edge_name as keyof typeof edgeVoices]?.split(' · ')[0];
@@ -66,9 +55,7 @@ export default function HomeOverview({state,role,clips,micOn,onSelect,onNavigate
           <header className="home-panel-title"><div className="home-heading"><span className="home-heading-icon home-lavender"><AudioLines size={19}/></span><h2 id="voice-state-title">语音与对话</h2></div></header>
           <div className="home-voice-list">
             <VoiceRow icon={<Mic size={17}/>} name="麦克风" detail={micOn?'已允许采集音频':'关闭时可使用文字对话'} status={micOn?'已开启':'已关闭'} active={micOn}/>
-            <VoiceRow icon={<ScanLine size={17}/>} name="语音识别" detail="FunASR · 本机" status={state.local_voice_supported===false?'需 x64 版':state.asr_installed?'已安装':'未安装'} active={state.asr_installed}/>
             <VoiceRow icon={<Volume2 size={17}/>} name="语音合成" detail={details} status={role.voice.enabled?'已启用':'已关闭'} active={role.voice.enabled}/>
-            <VoiceRow icon={<MessageCircle size={17}/>} name="对话模型" detail="DeepSeek" status={state.key_configured?'已配置':'待配置'} active={state.key_configured}/>
           </div>
           <button type="button" className="home-voice-link" onClick={()=>onNavigate('settings')}><span>语音与对话设置</span><ArrowUpRight size={15}/></button>
         </section>
@@ -87,16 +74,5 @@ export default function HomeOverview({state,role,clips,micOn,onSelect,onNavigate
           </div>
         </section>
 
-        <section className="home-panel home-services-panel" aria-labelledby="local-services-title">
-          <header className="home-panel-title"><div className="home-heading"><span className="home-heading-icon home-amber"><Waves size={19}/></span><h2 id="local-services-title">本地语音服务</h2></div>
-            <button type="button" onClick={()=>onNavigate('voice')} className="home-text-link">管理<ArrowRight size={15}/></button>
-          </header>
-          {Object.entries(serviceNames).map(([id,name])=>{
-            const service=services?.engines[id];
-            return <div className="home-service-row" key={id}><span><Server size={15}/>{name}</span>
-              <span className="home-row-status" data-active={service?.state==='running'}><i/>{service?serviceStates[service.state]:services?'未安装':'等待连接'}</span>
-            </div>;
-          })}
-        </section>
   </div>;
 }

@@ -209,7 +209,7 @@ export function Animations({role,clips,categories,report,refresh}:{role:Role;cli
   </section>;
 }
 
-export function Preferences({state,report,openVoice}:{state:Snapshot;report:Report;openVoice:()=>void}){
+export function Preferences({state,report}:{state:Snapshot;report:Report}){
   const [value,setValue]=useState(state.settings),[key,setKey]=useState('');
   const resetDialog=useRef<HTMLDialogElement>(null);
   const [resetting,setResetting]=useState(false),[resetError,setResetError]=useState('');
@@ -269,9 +269,7 @@ export function Preferences({state,report,openVoice}:{state:Snapshot;report:Repo
         </div>
       </div><button type="button" className="secondary" disabled={!configured||balanceLoading} onClick={()=>refreshBalance(value=>value+1)}><RefreshCw size={15}/>刷新余额</button></div>
     </section>
-    <section className="panel">{state.local_voice_supported!==false?<><div className="section-head"><h2>本地语音识别</h2><button className="secondary" onClick={openVoice}>{state.asr_installed?'管理 FunASR':'前往安装 FunASR'}</button></div>
-      <p><strong>FunASR · SeACo-Paraformer</strong> · {state.asr_installed?'已安装':'未安装'}</p>
-      <p className="muted">导入 ZIP 后，在本机进行人声检测和转写。</p>
+    <section className="panel">{state.local_voice_supported!==false?<><h2>语音识别设置</h2>
       <label>识别热词<CommaListInput value={value.asr_hotwords} onChange={asr_hotwords=>update({asr_hotwords})}/></label>
       <div className="form-grid"><label>静默结束一句（秒）<input type="number" step={.1} min={.3} max={3} value={value.silence_seconds}
         onChange={event=>update({silence_seconds:event.target.valueAsNumber})}/></label>

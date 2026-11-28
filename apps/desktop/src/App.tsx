@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from "react";
-import {Bot,ChevronRight,CircleHelp,Fish,Film,House,Mic,MicOff,Monitor,Orbit,MessagesSquare,Plus,Radio,Settings2,Square,Volume2,X} from "lucide-react";
+import {Bot,ChevronRight,CircleHelp,Fish,Film,House,Mic,MicOff,Monitor,Orbit,MessagesSquare,PackagePlus,Plus,Radio,Settings2,Square,Volume2,X} from "lucide-react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
 import {getCurrentWindow} from "@tauri-apps/api/window";
@@ -8,6 +8,7 @@ import {useAppearance,type Theme} from "./appearance";
 import BackupActions from "./BackupActions";
 import {useDesktopConnection} from "./desktopConnection";
 import HomeOverview from "./HomeOverview";
+import InstallCenter from "./InstallCenter";
 import MemoryGraphPanel from "./MemoryGraphPanel";
 import Microphone from "./Microphone";
 import {MicrophoneDialog,useMicrophoneAccess} from "./microphoneAccess";
@@ -22,10 +23,12 @@ const sections=[
   {id:"animations",title:"动画资源",description:"导入角色的动画，预览并管理文件。",Icon:Film},
   {id:"chat",title:"对话",description:"选择一个角色，查看聊天记录或开始对话。",Icon:MessagesSquare},
   {id:"memory",title:"记忆图谱",description:"查看小肥鱼在本机积累的记忆和最近召回的内容。",Icon:Orbit},
-  {id:"voice",title:"语音与模型",description:"导入离线语音包、试听音色和训练新音色。",Icon:Volume2},
+  {id:"voice",title:"语音与模型",description:"试听角色音色、训练和应用新音色。",Icon:Volume2},
+  {id:"install",title:"一键安装",description:"检测本机环境，安装或管理所需组件。",Icon:PackagePlus},
   {id:"settings",title:"设置与日志",description:"配置聊天模型、语音识别和常用词。",Icon:Settings2},
 ] as const;
 type Section=typeof sections[number]["id"];
+type ComponentTarget='funasr'|'voice-packs'|'sovits'|'training';
 type Notice={text:string;error:boolean};
 type AudioEvent={id:string;run_id:string};
 type ChatMessage={id:string;role:'user'|'assistant';content:string};
@@ -96,6 +99,7 @@ export default function App() {
     return sections.find(item=>item.id===page)?.id??'home';
   });
   const [state,setState]=useState<Snapshot>();
+  const [destination,setDestination]=useState<{component:ComponentTarget}>();
   const theme=useAppearance(state?.settings.appearance,setNativeTheme);
   const [connected,setConnected]=useState(false);
   const [selected,setSelected]=useState("default");
@@ -201,25 +205,18 @@ export default function App() {
     }catch(error){setNewRoleError((error as Error).message);}
     finally{setAdding(false);}
   }
-  function navigate(next:Section){
-    setSection(next);setNotice(null);
+  function navigate(next:Section,target?:ComponentTarget){
+    setSection(next);setNotice(null);setDestination(target?{component:target}:undefined);
     history.replaceState(null,'',next==='home'?'/':`/?page=${next}`);
     window.scrollTo(0,0);
   }
-  function openFunAsr(){
-    navigate('voice');
-    window.requestAnimationFrame(()=>{
-      const card=document.getElementById('funasr-package');
-      card?.focus({preventScroll:true});
-      card?.scrollIntoView({block:'nearest'});
-    });
-  }
+  function openFunAsr(){navigate('install','funasr');}
   return <div className="mvp-shell">
     <aside className="sidebar">
       <button className="brand" type="button" onClick={()=>navigate('home')} aria-label="返回首页"><span><img src="/app-icon.png" width={34} height={34} alt=""/></span><span><strong>小肥鱼</strong><small>桌面伙伴</small></span></button>
       <nav aria-label="功能">{sections.map(({id,title,Icon})=><button key={id} aria-current={section===id?'page':undefined} onClick={()=>navigate(id)}>
         <Icon size={18} strokeWidth={1.8}/><span>{title}</span>{section===id&&<ChevronRight className="nav-arrow" size={15}/>}</button>)}</nav>
-      {section!=='home'&&<div className="role-picker"><h2>桌面角色</h2>
+      {section!=='home'&&section!=='install'&&<div className="role-picker"><h2>桌面角色</h2>
         {state?.roles.map(item=><button key={item.id} aria-pressed={item.id===role?.id} onClick={()=>setSelected(item.id)}>
           <span className="role-avatar">{item.id==='default'?<img src="/app-icon.png" alt=""/>:<Fish size={16}/>}</span><span><strong>{item.persona.identity.name}</strong>
             <small>{item.visible?(phases[state.frames[item.id]?.phase]??"显示中"):"已隐藏"}</small></span>
@@ -262,7 +259,9 @@ export default function App() {
           }}><Plus size={16}/>新增角色</button>}</div>
         {notice&&<aside className="notice" role={notice.error?'alert':'status'} data-error={notice.error}><span>{notice.text}</span>
           <button aria-label="关闭提示" onClick={()=>setNotice(null)}><X size={16}/></button></aside>}
-        {!state||!role?<section className="card empty"><Radio size={20}/>正在连接本机服务…</section>:<>
+        {section==='install'?<InstallCenter state={state} connected={connected} focus={destination} report={report}
+          onVoice={target=>navigate('voice',target)} onSettings={()=>navigate('settings')} onAnimations={()=>navigate('animations')}/>
+        :!state||!role?<section className="card empty"><Radio size={20}/>正在连接本机服务…</section>:<>
           {section==='home'&&<HomeOverview key={role.id} role={role} clips={clips} state={state} micOn={micOn} onSelect={setSelected} onNavigate={navigate}/>}
           {section==='roles'&&<Roles key={role.id} role={role} localVoice={localVoice} clips={clips} report={report} onSelect={setSelected}/>}
           {section==='animations'&&<Animations key={role.id} role={role} clips={clips} categories={categories} report={report} refresh={()=>refreshClips(value=>value+1)}/>}
@@ -281,12 +280,14 @@ export default function App() {
               void api('/memory/automatic','PUT',{enabled:event.target.checked}).catch(error=>report(error.message))}/>自动提取长期记忆</label>
             <BackupActions path="/backups/memory" label="记忆图谱" report={report}/>
           </div><MemoryGraphPanel revision={memoryRevision} theme={theme}/></>}
-          {section==='voice'&&<VoiceCenter key={role.id} role={role} localVoice={localVoice} requestMicrophone={microphone.request} onRecording={setRecording} report={report} onApply={async id=>{
+          {section==='voice'&&<VoiceCenter key={role.id} role={role} localVoice={localVoice}
+            target={destination?.component==='sovits'||destination?.component==='training'?destination.component:undefined}
+            onInstall={()=>navigate('install','voice-packs')} requestMicrophone={microphone.request} onRecording={setRecording} report={report} onApply={async id=>{
             await api('/roles','PUT',{...role,voice:{...role.voice,provider:'gpt_sovits',custom_id:id}});
             report('已将 GPT-SoVITS 音色应用到当前角色。',false);
           }}/>}
           {section==='settings'&&<div className="stack">
-            <Preferences state={state} report={report} openVoice={openFunAsr}/>
+            <Preferences state={state} report={report}/>
             <div className="two-column logs">
               {[{title:"最近识别（最多 10 条）",notes:state.asr_history},{title:"运行日志",notes:state.notices}].map(group=><section key={group.title} className="card"><div className="section-head"><h2>{group.title}</h2>{group.title==='运行日志'&&<DiagnosticsUpload/>}</div>
                 {group.notes.length?<ol>{group.notes.map((entry,index)=><li key={`${entry.time}-${index}`}><time>{new Date(entry.time).toLocaleTimeString()}</time>{entry.text}</li>)}</ol>:<p className="muted">暂无记录</p>}

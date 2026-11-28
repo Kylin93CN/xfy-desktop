@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -19,6 +20,22 @@ from services.mvp.models import Settings, Voice
 
 
 class OfflineImportTests(unittest.TestCase):
+    def test_install_environment_reports_real_components_without_leaking_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            library=app.state.runtime.animations
+            with patch.object(library,'config',return_value={'default_dsh_animations':{'idle':'one','picked':'two'}}), \
+                patch.object(library,'dsh_clips',return_value=[{'id':'one'},{'id':'optional'}]), \
+                patch('services.mvp.app.WindowsTTS.health',AsyncMock(return_value={'available':True})), TestClient(app) as client:
+                self.assertEqual(client.get('/v1/install/environment').status_code,401)
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                environment=client.get('/v1/install/environment').json()
+                self.assertIn(environment['bits'],(32,64))
+                self.assertEqual(environment['windows_voice'],os.name=='nt')
+                self.assertEqual(environment['default_animations'],2)
+                self.assertEqual(environment['available_defaults'],1)
+                self.assertEqual(set(environment),{'python','bits','bundled_python','windows_voice','default_animations','available_defaults'})
+
     def test_bundled_animations_are_available_to_fresh_installations(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
