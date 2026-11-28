@@ -11,6 +11,8 @@
 3. 在「设置与日志」保存 DeepSeek API Key，启用对话和人设优化，并查看 API 余额。密钥保存在 Windows 凭据管理器，也可由外部设置 `DEEPSEEK_API_KEY`。
 4. 需要语音唤醒时，点击顶部「FunASR 未安装」，进入 FunASR 卡片。点击「夸克下载」，然后点击同一张卡片的「导入 ZIP」，选择保存好的 `FunASR-Windows-x64-CPU.zip`。约 1.24 GB 的 ZIP 包含 Windows x64 Python 运行环境与 SeACo-Paraformer 权重。应用校验后自动解压到 `data/asr`，随后可以离线识别。开发时也可用 `powershell -NoProfile -File scripts/setup-local-asr.ps1` 在项目内准备 FunASR。
 
+从源码构建 Windows x64 便携 Release 时，执行 `npm ci`，再运行 `powershell -NoProfile -File scripts/build-release.ps1`。ZIP 和 SHA-256 输出到 `release/`。完整解压后双击 `xfy-desktop.exe`，包内包含桌宠后端的 Python 运行时，WebView2 由系统提供，FunASR 和离线 TTS 仍按需导入。
+
 首次使用麦克风时，在小肥鱼窗口内选择「允许」或「暂不开启」。麦克风采样先经本地 Silero 人声检测，再送入 FunASR。叫名字就能说一轮，也可以把名字和问题一起说。只叫名字时，角色会等你 10 秒。右键选择「开始长对话」可持续交流，静默超时或手动结束后回到唤醒模式。
 
 在「角色与桌面」右上角可以添加角色。写一段简短人设后，点「用 DeepSeek 优化人设」查看扩写结果。采用后可以继续修改，再保存角色。打开角色档案中的「空闲时主动开口」可为该角色设置交流间隔，范围为 1–240 分钟。主动交流使用已配置的 DeepSeek 和该角色的语音设置。

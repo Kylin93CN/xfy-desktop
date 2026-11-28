@@ -188,6 +188,13 @@ fn open_in_browser(parsed: &tauri::Url) -> Result<(), String> {
     Ok(())
 }
 
+fn desktop_root() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let executable = std::env::current_exe()?;
+    executable.ancestors().find(|path| path.join("services/mvp/main.py").is_file()
+        && path.join("apps/desktop/dist/index.html").is_file()).map(std::path::Path::to_path_buf)
+        .ok_or_else(|| "找不到桌宠运行文件。请完整解压 Release 包，或先构建开发项目。".into())
+}
+
 fn main(){
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -196,7 +203,7 @@ fn main(){
             pet_menu::open_pet_menu, pet_menu::current_pet_menu, pet_menu::close_pet_menu, open_voice_download, open_project_release
         ])
         .setup(|app|{
-            let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize()?;
+            let root=desktop_root()?;
             std::fs::create_dir_all(root.join(".runtime"))?;
             let job=service_job::ServiceJob::new()?;
             let client=reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(1)).build()?;
@@ -209,7 +216,8 @@ fn main(){
                     return Err(format!("{port} 端口已被占用，请先关闭已有实例").into());
                 }
                 let python=std::env::var_os("PET_PYTHON").map(PathBuf::from).filter(|p|p.is_file())
-                    .or_else(||[root.join(".venv/Scripts/python.exe"),root.join(".venv/python.exe")].into_iter().find(|p|p.is_file())).ok_or("请先准备 Python 环境或设置 PET_PYTHON")?;
+                    .or_else(||["runtime/python.exe", ".venv/Scripts/python.exe", ".venv/python.exe"]
+                        .into_iter().map(|path|root.join(path)).find(|p|p.is_file())).ok_or("请先准备 Python 环境或设置 PET_PYTHON")?;
                 let log=std::fs::OpenOptions::new().create(true).append(true).open(root.join(".runtime/backend.log"))?;
                 let mut command=Command::new(python);
                 command.args(["-B","-m","services.mvp.main"]).current_dir(&root).env("PYTHONUTF8","1").env("PORT",port.to_string())
