@@ -137,13 +137,12 @@ export default function PetWindow({identifier}:{identifier:string}) {
       onKeyDown={event=>{
         const focused=document.activeElement as HTMLElement|null;
         const submenu=focused?.closest('[role=menu]')??event.currentTarget;
-        const leftward=event.currentTarget.dataset.flyoutSide==='left';
-        if(event.key===(leftward?'ArrowLeft':'ArrowRight')){
+        if(event.key==='ArrowRight'){
           const target=document.getElementById(focused?.getAttribute('aria-controls')??'')?.querySelector<HTMLButtonElement>('button');
           if(target){target.focus();event.preventDefault();}
           return;
         }
-        if(event.key===(leftward?'ArrowRight':'ArrowLeft')){
+        if(event.key==='ArrowLeft'){
           const target=document.getElementById(submenu.getAttribute('aria-labelledby')??'');
           if(target){target.focus();event.preventDefault();}
           return;
@@ -163,7 +162,7 @@ export default function PetWindow({identifier}:{identifier:string}) {
       </button>
       <button id={animationTrigger} ref={triggerElement} role="menuitem" type="button" aria-haspopup="menu"
         aria-controls={animationRoles} aria-expanded={showAnimations} onPointerEnter={openAnimations} onFocus={openAnimations} onClick={openAnimations}>
-        <Film size={16}/><span>播放动画</span><ChevronRight className="pet-menu-chevron" size={14}/>
+        <Film size={16}/><span>播放动画</span><ChevronRight size={14}/>
       </button>
       <div className="pet-menu-balance" role="status" aria-label="DeepSeek 余额" title={balance?.status==='error'?balance.message:undefined} onPointerEnter={scheduleHideAnimations}>
         <small>DeepSeek 余额</small>

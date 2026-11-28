@@ -30,23 +30,23 @@ export default function PetAnimationMenu({keepOpen,play}:{keepOpen:()=>void;play
   return <div className="pet-animation-flyout" onPointerEnter={keepOpen}>
     <div id={animationRoles} className="pet-animation-column" role="menu" aria-labelledby={animationTrigger}>
       {!library?<p role="status">{error||'正在读取动画…'}</p>:library.roles.map(item=>
-        <button id={`animation-role-${item.id}`} key={item.id} type="button" role="menuitem" aria-haspopup="menu"
+        <button id={`animation-role-${item.id}`} key={item.id} type="button" role="menuitem" aria-haspopup="menu" title={item.name}
           aria-controls={animationCategories} aria-expanded={item.id===role?.id} onPointerEnter={()=>chooseRole(item)}
           onFocus={()=>chooseRole(item)} onClick={()=>chooseRole(item)}>
-          <UserRound size={14}/><span>{item.name}</span><ChevronRight className="pet-menu-chevron" size={13}/>
+          <UserRound size={14}/><span>{item.name}</span><ChevronRight size={13}/>
         </button>)}
       {library?.roles.length===0&&<p role="status">没有可播放动画的角色。</p>}
     </div>
     {role&&<div id={animationCategories} className="pet-animation-column" role="menu" aria-labelledby={`animation-role-${role.id}`}>
-      {folders.map(([id,name])=><button id={`animation-category-${id}`} key={id} type="button" role="menuitem" aria-haspopup="menu"
+      {folders.map(([id,name])=><button id={`animation-category-${id}`} key={id} type="button" role="menuitem" aria-haspopup="menu" title={name}
         aria-controls={animationClips} aria-expanded={id===category} onPointerEnter={()=>setCategory(id)}
         onFocus={()=>setCategory(id)} onClick={()=>setCategory(id)}>
-        <Folder size={14}/><span>{name}</span><ChevronRight className="pet-menu-chevron" size={13}/>
+        <Folder size={14}/><span>{name}</span><ChevronRight size={13}/>
       </button>)}
       {!folders.length&&<p role="status">没有启用的动画。</p>}
     </div>}
     {role&&category&&<div id={animationClips} className="pet-animation-column" role="menu" aria-labelledby={`animation-category-${category}`}>
-      {role.clips.filter(clip=>clip.category===category).map(clip=><button key={clip.id} type="button" role="menuitem" onClick={()=>play(role.id,clip.id)}>
+      {role.clips.filter(clip=>clip.category===category).map(clip=><button key={clip.id} type="button" role="menuitem" title={clip.label} onClick={()=>play(role.id,clip.id)}>
         <Play size={14}/><span>{clip.label}</span>
       </button>)}
     </div>}

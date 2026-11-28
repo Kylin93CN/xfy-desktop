@@ -239,14 +239,23 @@ html:has(.pet-mode), body.pet-mode { background: transparent; overflow: hidden; 
 .pet-menu-balance { display: grid; justify-items: center; gap: 2px; text-align: center; padding: 5px 4px; border-radius: 7px; background: var(--inset); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .pet-menu-balance small { color: var(--muted); }
 .pet-menu-balance strong { font-size: 13px; }
-.pet-animation-flyout { position: absolute; z-index: 3; left: var(--flyout-x); top: var(--flyout-y); width: var(--flyout-width); display: grid; grid-template-columns: minmax(0,.27fr) minmax(0,.26fr) minmax(0,.47fr); align-items: start; pointer-events: none; }
-.pet-menu[data-flyout-side=left] .pet-animation-flyout { direction: rtl; }
-.pet-menu[data-flyout-side=left] .pet-menu-chevron { transform: rotate(180deg); }
-.pet-animation-column { direction: ltr; display: grid; gap: 2px; max-height: var(--flyout-height); overflow: auto; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); pointer-events: auto; }
+.pet-animation-flyout { position: absolute; z-index: 3; left: var(--flyout-x); top: var(--flyout-y); width: var(--flyout-width); display: grid; grid-template-columns: minmax(80px,23fr) minmax(98px,24fr) minmax(0,53fr); align-items: start; pointer-events: none; container-type: inline-size; }
+.pet-animation-column { direction: ltr; display: grid; gap: 2px; min-width: 0; max-height: var(--flyout-height); overflow: hidden auto; scrollbar-width: thin; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); pointer-events: auto; }
 .pet-animation-column p { margin: 4px; text-align: center; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.pet-menu .pet-animation-column button { grid-template-columns: 14px minmax(0,1fr) 13px; gap: 3px; padding-inline: 4px; }
-.pet-menu .pet-animation-column button:not([aria-haspopup]) { grid-template-columns: 14px minmax(0,1fr); text-align: left; }
-.pet-animation-column button > span { overflow-wrap: anywhere; }
+.pet-menu .pet-animation-column button { grid-template-columns: 14px minmax(0,1fr) 13px; gap: 4px; padding-inline: 4px; height: 32px; min-width: 0; text-align: left; }
+.pet-menu .pet-animation-column button > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pet-menu .pet-animation-column button:not([aria-haspopup]) { grid-template-columns: 14px minmax(0,1fr); height: auto; }
+.pet-menu .pet-animation-column button:not([aria-haspopup]) > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 15px; }
+@container (max-width: 419px) {
+  .pet-menu .pet-animation-column button[aria-haspopup] { grid-template-columns: minmax(0,1fr) 13px; }
+  .pet-menu .pet-animation-column button[aria-haspopup] > svg:first-child { display: none; }
+  .pet-menu .pet-animation-column button[aria-haspopup] > span { grid-area: 1 / 1; }
+}
+@container (max-width: 351px) {
+  .pet-menu .pet-animation-column button:not([aria-haspopup]) { grid-template-columns: minmax(0,1fr); }
+  .pet-menu .pet-animation-column button:not([aria-haspopup]) > svg { display: none; }
+  .pet-menu .pet-animation-column button:not([aria-haspopup]) > span { grid-column: 1; }
+}
 .pet-menu button[aria-expanded=true] { background: var(--accent-soft); color: var(--accent-label); }
 .pet-menu button:hover { background: var(--accent-soft); color: var(--accent-label); }
 .pet-menu button:focus-visible { outline-offset: -1px; }
