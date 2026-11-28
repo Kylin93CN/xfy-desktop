@@ -174,7 +174,7 @@ export default function App() {
   const role=state?.roles.find(item=>item.id===selected)??state?.roles[0];
   const awake=state?.roles.find(item=>item.id===state.active_role)?.persona.identity.name;
   const micOn=Boolean(connected&&mic&&microphone.allowed&&!state?.paused&&!recording);
-  const clips=useClips(role?.id??"",clipRevision,report);
+  const {clips,categories}=useClips(role?.id??"",clipRevision,report);
   const page=sections.find(item=>item.id===section)!;
   useEffect(()=>{
     if(!state||section!=='roles'||!openAddFromHome.current)return;
@@ -231,7 +231,7 @@ export default function App() {
         {!state||!role?<section className="card empty"><Radio size={20}/>正在连接本机服务…</section>:<>
           {section==='home'&&<HomeOverview key={role.id} role={role} clips={clips} state={state} micOn={micOn} onSelect={setSelected} onNavigate={navigate}/>}
           {section==='roles'&&<Roles key={role.id} role={role} clips={clips} report={report} onSelect={setSelected}/>}
-          {section==='animations'&&<Animations key={role.id} role={role} clips={clips} report={report} refresh={()=>refreshClips(value=>value+1)}/>}
+          {section==='animations'&&<Animations key={role.id} role={role} clips={clips} categories={categories} report={report} refresh={()=>refreshClips(value=>value+1)}/>}
           {section==='chat'&&<Conversation key={role.id} role={role} state={state} revision={chatRevision} duet={duet} report={report}/>}
           {section==='memory'&&<><label className="switch memory-toggle"><input type="checkbox" checked={state.auto_memory} onChange={event=>
             void api('/memory/automatic','PUT',{enabled:event.target.checked}).catch(error=>report(error.message))}/>自动提取长期记忆</label><MemoryGraphPanel revision={memoryRevision} theme={theme}/></>}

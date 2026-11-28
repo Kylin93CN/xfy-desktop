@@ -149,7 +149,12 @@ small, .muted { color: var(--muted); line-height: 1.55; }
 .asset-layout { display: grid; grid-template-columns: minmax(180px,1fr) minmax(0,2.25fr); gap: 15px; }
 .asset-list { display: flex; flex-direction: column; gap: 4px; max-height: 410px; overflow: auto; margin-top: 8px; }
 .asset-list button { display: flex; justify-content: flex-start; gap: 8px; text-align: left; }
+.asset-list button span { min-width: 0; overflow-wrap: anywhere; }
+.asset-list button small { margin-left: auto; color: var(--muted); flex-shrink: 0; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .asset-list button[aria-pressed=true] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-label); }
+.asset-category-bar { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.asset-category-bar label { flex: 1 1 100px; min-width: 0; }
+.asset-category-bar button { min-height: 40px; }
 .asset-preview { display: grid; gap: 10px; }
 .asset-preview video { width: 100%; max-height: 350px; background: conic-gradient(var(--asset-grid) 25%,var(--inset) 0 50%,var(--asset-grid) 0 75%,var(--inset) 0) 0 0 / 20px 20px; border-radius: 9px; border: 1px solid var(--border); }
 .engine, .job, .trained { border: 1px solid var(--border); border-radius: 9px; background: var(--inset); padding: 12px; }
@@ -231,7 +236,15 @@ html:has(.pet-mode), body.pet-mode { background: transparent; overflow: hidden; 
 .pet-menu-heading small { font-size: 10px; }
 .pet-menu button { display: grid; grid-template-columns: 16px minmax(0,1fr) 16px; gap: 4px; text-align: center; min-height: 32px; padding: 4px 6px; border-color: transparent; background: transparent; font-size: 12px; }
 .pet-menu button > span { grid-column: 2; min-width: 0; }
-.pet-menu-balance { display: grid; gap: 2px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pet-menu-balance { display: grid; justify-items: center; gap: 2px; text-align: center; padding: 5px 4px; border-radius: 7px; background: var(--inset); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pet-menu-balance small { color: var(--muted); }
+.pet-menu-balance strong { font-size: 13px; }
+.pet-menu-animations { width: min(220px,calc(100% - 12px)); }
+.pet-animation-back { border-bottom-color: var(--border); }
+.pet-animation-back small { display: block; color: var(--muted); margin-top: 2px; }
+.pet-animation-options { display: grid; gap: 2px; max-height: min(254px,calc(100vh - 88px)); overflow: auto; }
+.pet-animation-options p { margin: 6px; text-align: center; color: var(--muted); }
+.pet-animation-options button > span, .pet-animation-back > span { overflow-wrap: anywhere; }
 .pet-menu button:hover { background: var(--accent-soft); color: var(--accent-label); }
 .pet-menu button:focus-visible { outline-offset: -1px; }
 .pet-menu button.pet-quit { color: var(--danger); }

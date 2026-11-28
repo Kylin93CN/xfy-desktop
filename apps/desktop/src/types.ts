@@ -15,6 +15,7 @@ export type Role={id:string;persona:{identity:{name:string;[key:string]:string};
   proactive_enabled:boolean;proactive_minutes:number;
   idle_animations:{animation:string;weight:number}[];animation_ids:string[];voice:Voice};
 export type Clip={id:string;label:string;category:string;file:string;enabled:boolean};
+export type AnimationLibrary={manifest:{clips:Clip[]};config:{categories:Record<string,string>}};
 export function animationUrl(clip:Clip) {
   if(clip.id.startsWith('custom/'))return `/pet-assets/${encodeURIComponent(clip.file.split('/').at(-1)!)}`;
   return `/pet-assets/dsh/${clip.file.split('/').map(encodeURIComponent).join('/')}`;

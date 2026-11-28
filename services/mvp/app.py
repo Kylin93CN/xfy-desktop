@@ -54,14 +54,22 @@ class LocalPath(StrictModel):
 
 class LocalClip(LocalPath):
     role_id: str = 'default'
+    category: str = Field(default='ungrouped',max_length=100)
 
 
-class AnimationInput(StrictModel):
+class AnimationTarget(StrictModel):
     role_id: str
-    clip_id: str
+    clip_id: str = Field(min_length=1,max_length=200)
+
+
+class AnimationInput(AnimationTarget):
     label: str = Field(min_length=1,max_length=100)
     category: str = Field(default='ungrouped',max_length=100)
     enabled: bool = True
+
+
+class AnimationCategory(StrictModel):
+    label: str = Field(min_length=1,max_length=50)
 
 
 class MemoryEdit(StrictModel):
@@ -173,7 +181,7 @@ def create_app(root=ROOT, data=None):
                     elif kind=='asr.conversation':
                         if payload['role_id']!=role_id:
                             payload={'role_id':None,'single_turn':False}
-                    elif kind not in {'frame','animations','run'} or (
+                    elif kind not in {'frame','animations','animation.play','run'} or (
                             kind!='run' and payload.get('role_id')!=role_id):
                         continue
                 await socket.send_json({'type':kind,'payload':payload})
@@ -342,6 +350,19 @@ def create_app(root=ROOT, data=None):
     async def animations(role_id:str='default'):
         return runtime.role_animations(role_id)
 
+    @app.post('/v1/animations/categories')
+    async def add_category(body:AnimationCategory):
+        return {'id':runtime.animations.group(body.label)}
+
+    @app.get('/v1/animations/playback')
+    async def list_playback():
+        return runtime.playable_animations()
+
+    @app.post('/v1/animations/playback')
+    async def play_animation(body:AnimationTarget):
+        await runtime.play_animation(body.role_id,body.clip_id)
+        return {'ok':True}
+
     @app.get('/v1/animations/directory')
     async def directory(role_id:str='default',clip_id:str=''):
         role=runtime.role(role_id)
@@ -355,8 +376,9 @@ def create_app(root=ROOT, data=None):
         return {'directory':str(target)}
 
     @app.post('/v1/animations/import')
-    async def upload_clip(file:UploadFile=File(...),role_id:str=Form('default'),label:str=Form('')):
-        return await runtime.import_animation(role_id,await file.read(MAX_UPLOAD+1),file.filename or '',label)
+    async def upload_clip(file:UploadFile=File(...),role_id:str=Form('default'),label:str=Form(''),
+                          category:str=Form('ungrouped',max_length=100)):
+        return await runtime.import_animation(role_id,await file.read(MAX_UPLOAD+1),file.filename or '',label,category)
 
     @app.post('/v1/animations/import-local')
     async def import_clip(body:LocalClip):
@@ -368,7 +390,7 @@ def create_app(root=ROOT, data=None):
                 payload=source.read(MAX_UPLOAD+1)
         except OSError as error:
             raise ValueError('无法读取选中的动画文件。') from error
-        return await runtime.import_animation(body.role_id,payload,path.name,'')
+        return await runtime.import_animation(body.role_id,payload,path.name,category=body.category)
 
     @app.put('/v1/animations')
     async def edit_clip(body:AnimationInput):

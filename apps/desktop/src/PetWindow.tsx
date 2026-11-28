@@ -1,11 +1,12 @@
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
-import {LogOut,Mic,MicOff,Monitor,Wallet} from "lucide-react";
+import {ChevronRight,Film,LogOut,Mic,MicOff,Monitor} from "lucide-react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {emitTo} from "@tauri-apps/api/event";
 import {getCurrentWindow} from "@tauri-apps/api/window";
 import {api} from "./api";
 import {useAppearance,type Appearance} from "./appearance";
 import {useDesktopConnection} from "./desktopConnection";
+import PetAnimationMenu from "./PetAnimationMenu";
 import {chooseIdle} from "./weightedIdle";
 import {animationUrl,balanceAmount,type Clip,type DeepSeekBalance,type Frame,type Role} from "./types";
 
@@ -23,20 +24,22 @@ export default function PetWindow({identifier}:{identifier:string}) {
   const [idle,setIdle]=useState("");
   const [paused,setPaused]=useState(false);
   const [menu,setMenu]=useState<{x:number;y:number}|null>(null);
+  const [showAnimations,setShowAnimations]=useState(false);
+  const [manual,setManual]=useState<{play_id:string;clip:Clip}>();
   const menuElement=useRef<HTMLDivElement>(null);
   const [menuError,setMenuError]=useState('');
   const [balance,setBalance]=useState<MenuBalance>();
-  const balanceRequest=useRef(0);
   const [continuous,setContinuous]=useState(false);
   const [appearance,setAppearance]=useState<Appearance>();
   useAppearance(appearance);
   const phase=frame?.phase??"idle";
   useDesktopConnection(({type,payload})=>{
-    if(type==="state"){setRole(payload.roles[0]);setFrame(payload.frames[identifier]);setPaused(payload.paused);setContinuous(payload.active_role===identifier&&!payload.single_turn);setAppearance(payload.appearance);refresh(value=>value+1);}
+    if(type==="state"){setRole(payload.roles[0]);setFrame(payload.frames[identifier]);setPaused(payload.paused);setContinuous(payload.active_role===identifier&&!payload.single_turn);setAppearance(payload.appearance);refresh(value=>value+1);if(payload.paused||!payload.roles[0]?.visible){setManual(undefined);setMenu(null);}}
     if(type==="asr.conversation")setContinuous(payload.role_id===identifier&&!payload.single_turn);
     if(type==="run"&&!payload.id)setFrame(null);
     if(type==="frame")setFrame(payload);
     if(type==="animations")refresh(value=>value+1);
+    if(type==="animation.play")setManual(payload);
   },()=>{},identifier);
   useEffect(()=>{
     if(!revision)return;
@@ -45,7 +48,7 @@ export default function PetWindow({identifier}:{identifier:string}) {
     return ()=>{active=false;};
   },[identifier,revision]);
   useEffect(()=>{if(phase==="idle"&&role)setIdle(chooseIdle(role.idle_animations)??"");},[phase,role]);
-  useEffect(()=>{const lock=()=>setPaused(true),unlock=()=>setPaused(false);window.addEventListener('pet-session-lock',lock);window.addEventListener('pet-session-unlock',unlock);
+  useEffect(()=>{const lock=()=>{setPaused(true);setManual(undefined);setMenu(null);},unlock=()=>setPaused(false);window.addEventListener('pet-session-lock',lock);window.addEventListener('pet-session-unlock',unlock);
     return ()=>{window.removeEventListener('pet-session-lock',lock);window.removeEventListener('pet-session-unlock',unlock);};},[]);
   useEffect(()=>{
     const dismiss=()=>setMenu(null);
@@ -64,33 +67,36 @@ export default function PetWindow({identifier}:{identifier:string}) {
   useLayoutEffect(()=>{
     const element=menuElement.current;
     if(!menu||!element)return;
-    element.style.left=`${Math.max(6,Math.min(menu.x,window.innerWidth-element.offsetWidth-6))}px`;
-    element.style.top=`${Math.max(6,Math.min(menu.y,window.innerHeight-element.offsetHeight-6))}px`;
-  },[menu,balance]);
+    const position=()=>{
+      element.style.left=`${Math.max(6,Math.min(menu.x,window.innerWidth-element.offsetWidth-6))}px`;
+      element.style.top=`${Math.max(6,Math.min(menu.y,window.innerHeight-element.offsetHeight-6))}px`;
+    };
+    position();
+    const observer=new ResizeObserver(position);observer.observe(element);
+    window.addEventListener('resize',position);
+    return ()=>{observer.disconnect();window.removeEventListener('resize',position);};
+  },[menu]);
+  useEffect(()=>{
+    if(!menu)return;
+    let active=true;
+    setBalance({status:'loading'});
+    void api<DeepSeekBalance>('/deepseek/balance').then(result=>{if(active)setBalance({status:'ready',result});},
+      error=>{if(active)setBalance({status:'error',message:error.message});});
+    return ()=>{active=false;};
+  },[menu]);
   function menuAction(action:()=>Promise<unknown>){
     setMenu(null);
     void action().catch(error=>setMenuError(String(error)));
   }
-  async function showBalance(){
-    if(balance?.status==='loading')return;
-    const request=++balanceRequest.current;
-    setBalance({status:'loading'});
-    try{
-      const result=await api<DeepSeekBalance>('/deepseek/balance');
-      if(request===balanceRequest.current)setBalance({status:'ready',result});
-    }catch(error){
-      if(request===balanceRequest.current)setBalance({status:'error',message:(error as Error).message});
-    }
-  }
   const wanted=(phase==="idle"&&idle)||role?.animations[phase]||role?.animations.idle;
-  const clip=clips.find(item=>item.id===wanted&&item.enabled);
+  const clip=manual?.clip??clips.find(item=>item.id===wanted&&item.enabled);
   if(!role||paused||!role.visible)return null;
   return <div className="pet-window-surface" data-phase={phase}
     onKeyDown={event=>{if(event.key==='Escape')setMenu(null);}}
     onContextMenu={event=>{
       if(!isTauri())return;
       event.preventDefault();setMenuError('');
-      balanceRequest.current++;setBalance(undefined);
+      setBalance(undefined);setShowAnimations(false);
       void getCurrentWindow().setFocus().catch(()=>{});
       setMenu({x:event.clientX,y:event.clientY});
     }} onPointerDown={event=>{
@@ -98,15 +104,18 @@ export default function PetWindow({identifier}:{identifier:string}) {
       if(event.button===0&&isTauri())void getCurrentWindow().startDragging().catch(()=>{});
     }}>
     {frame?.text&&<div className="pet-bubble">{frame.text}</div>}
-    <div className="pet-visual" key={clip?.id??phase}>
+    <div className="pet-visual" key={manual?.play_id??clip?.id??phase}>
       {clip?<video src={animationUrl(clip)} autoPlay playsInline muted={!role.audio}
-        loop={phase!=="idle"||role.idle_animations.length<2} onEnded={event=>{
+        loop={!manual&&(phase!=="idle"||role.idle_animations.length<2)} onError={()=>{
+          if(manual){setManual(current=>current?.play_id===manual.play_id?undefined:current);setMenuError('动画无法播放。');}
+        }} onEnded={event=>{
+          if(manual){setManual(current=>current?.play_id===manual.play_id?undefined:current);return;}
           const next=chooseIdle(role.idle_animations,idle);
           if(next===idle){event.currentTarget.currentTime=0;void event.currentTarget.play().catch(()=>{});}else setIdle(next);
         }}/>:<Fish phase={phase}/>}
     </div>
     <span className="pet-name">{role.name}</span>
-    {menu&&<div className="pet-menu" role="menu" aria-label={`${role.name}的快捷菜单`} ref={menuElement} onPointerDown={event=>event.stopPropagation()}
+    {menu&&<div className={`pet-menu${showAnimations?' pet-menu-animations':''}`} role="menu" aria-label={showAnimations?'播放动画':`${role.name}的快捷菜单`} ref={menuElement} onPointerDown={event=>event.stopPropagation()}
       onKeyDown={event=>{
         if(event.key!=='ArrowDown'&&event.key!=='ArrowUp')return;
         const items=[...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')];
@@ -114,6 +123,7 @@ export default function PetWindow({identifier}:{identifier:string}) {
         items[(index+(event.key==='ArrowDown'?1:-1)+items.length)%items.length]?.focus();
         event.preventDefault();
       }}>
+      {showAnimations?<PetAnimationMenu close={()=>setShowAnimations(false)} play={(roleId,clipId)=>menuAction(()=>api('/animations/playback','POST',{role_id:roleId,clip_id:clipId}))}/>:<>
       <div className="pet-menu-heading"><span>{identifier==='default'?<img src="/app-icon.png" alt=""/>:<Monitor size={17}/>}</span>
         <div><strong>{role.name}</strong><small>{continuous?'长对话中':'桌面伙伴'}</small></div>
       </div>
@@ -121,16 +131,18 @@ export default function PetWindow({identifier}:{identifier:string}) {
         api(`/asr/conversation/${identifier}`,'PUT',{enabled:false}):emitTo('main','pet-start-conversation',identifier))}>
         {continuous?<MicOff size={16}/>:<Mic size={16}/>}<span>{continuous?'结束长对话':'开始长对话'}</span>
       </button>
-      <button role="menuitem" type="button" aria-label="查询 DeepSeek 余额" aria-disabled={balance?.status==='loading'}
-        title={balance?.status==='error'?balance.message:undefined} onClick={()=>void showBalance()}>
-        <Wallet size={16}/><span className="pet-menu-balance" aria-live="polite">
-          {!balance?'DeepSeek 余额':balance.status==='loading'?'正在查询…':balance.status==='error'?'查询失败 · 重试':
-            balance.result.balance_infos.length?balance.result.balance_infos.map(row=><span key={row.currency}>{balanceAmount(row)}</span>):
-            (balance.result.is_available?'暂无余额记录':'余额不足')}
-        </span>
+      <button role="menuitem" type="button" aria-haspopup="menu" onClick={()=>setShowAnimations(true)}>
+        <Film size={16}/><span>播放动画</span><ChevronRight size={14}/>
       </button>
+      <div className="pet-menu-balance" role="status" aria-label="DeepSeek 余额" title={balance?.status==='error'?balance.message:undefined}>
+        <small>DeepSeek 余额</small>
+        {!balance||balance.status==='loading'?<span>正在查询…</span>:balance.status==='error'?<span>暂不可用</span>:
+          balance.result.balance_infos.length?balance.result.balance_infos.map(row=><strong key={row.currency}>{balanceAmount(row)}</strong>):
+          <span>{balance.result.is_available?'暂无余额记录':'余额不足'}</span>}
+      </div>
       <div className="pet-menu-divider" role="separator"/>
       <button role="menuitem" className="pet-quit" onClick={()=>menuAction(()=>invoke('exit_desktop'))}><LogOut size={16}/><span>退出</span></button>
+      </>}
     </div>}
     {menuError&&<div className="pet-menu-error" role="alert">{menuError}</div>}
   </div>;

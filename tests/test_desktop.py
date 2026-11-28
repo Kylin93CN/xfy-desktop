@@ -62,6 +62,41 @@ class OfflineImportTests(unittest.TestCase):
 
 
 class DesktopApiTests(unittest.TestCase):
+    def test_animation_categories_and_playback_only_reach_the_selected_visible_role(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            runtime=app.state.runtime
+            clip={'id':'click/test','file':'videos/click/test.webm','label':'挥手','category':'click'}
+            with TestClient(app) as client, patch.object(runtime.animations,'dsh_clips',return_value=[clip.copy()]):
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                primary=runtime.role('default')
+                primary.animation_ids=[clip['id']]
+                runtime.set_roles([primary])
+                peer=client.post('/v1/roles',json={'name':'豆包'}).json()
+                created=client.post('/v1/animations/categories',json={'label':'演出'})
+                self.assertEqual(created.status_code,200)
+                category=created.json()['id']
+                self.assertEqual(client.post('/v1/animations/categories',json={'label':'演出'}).status_code,400)
+                target={'role_id':'default','clip_id':clip['id']}
+                edit={**target,'label':clip['label'],'category':category}
+                self.assertEqual(client.put('/v1/animations',json=edit).status_code,200)
+                available=client.get('/v1/animations/playback').json()
+                self.assertEqual(available['categories'][category],'演出')
+                self.assertEqual(available['roles'][0]['clips'],[{'id':clip['id'],'label':'挥手','category':category}])
+                self.assertFalse(available['roles'][1]['clips'])
+                with client.websocket_connect('/v1/events?role_id=default') as pet, client.websocket_connect('/v1/events?role_id='+peer['id']) as other:
+                    pet.receive_json()
+                    other.receive_json()
+                    self.assertEqual(client.post('/v1/animations/playback',json=target).status_code,200)
+                    event=pet.receive_json()
+                    self.assertEqual(event['type'],'animation.play')
+                    self.assertEqual(event['payload']['clip']['id'],clip['id'])
+                    client.portal.call(runtime.frame,peer['id'],'idle')
+                    self.assertEqual(other.receive_json()['type'],'frame')
+                self.assertEqual(client.post('/v1/animations/playback',json={**target,'role_id':peer['id']}).status_code,400)
+                self.assertEqual(client.put('/v1/animations',json={**edit,'enabled':False}).status_code,200)
+                self.assertEqual(client.post('/v1/animations/playback',json=target).status_code,400)
+
     def test_deepseek_balance_uses_the_configured_provider(self):
         with tempfile.TemporaryDirectory() as temporary:
             app=create_app(data=temporary)

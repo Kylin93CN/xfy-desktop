@@ -1,25 +1,25 @@
 import {useEffect,useRef,useState} from "react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {getCurrentWindow} from "@tauri-apps/api/window";
-import {Clock3,FolderOpen,Moon,RefreshCw,Sparkles,Sun,Upload} from "lucide-react";
+import {Clock3,FolderOpen,Moon,Play,Plus,RefreshCw,Sparkles,Sun,Upload} from "lucide-react";
 import {api} from "./api";
 import type {Appearance} from "./appearance";
 import CommaListInput from "./CommaListInput";
-import {animationUrl,balanceAmount,edgeVoices,phases,voiceEngines,type Clip,type DeepSeekBalance,type Phase,type Role,type Settings,type Snapshot,type VoiceEngine,type VoiceStatus} from "./types";
+import {animationUrl,balanceAmount,edgeVoices,phases,voiceEngines,type AnimationLibrary,type Clip,type DeepSeekBalance,type Phase,type Role,type Settings,type Snapshot,type VoiceEngine,type VoiceStatus} from "./types";
 
 type Report=(message:string,error?:boolean)=>void;
 
 export function useClips(roleId:string,revision:number,report:Report){
-  const [result,setResult]=useState<{roleId:string;clips:Clip[]}>({roleId:"",clips:[]});
+  const [result,setResult]=useState<{roleId:string;clips:Clip[];categories:Record<string,string>}>({roleId:"",clips:[],categories:{}});
   const notify=useRef(report);notify.current=report;
   useEffect(()=>{
     let live=true;
-    if(roleId)void api<{manifest:{clips:Clip[]}}>(`/animations?role_id=${encodeURIComponent(roleId)}`).then(value=>{
-      if(live)setResult({roleId,clips:value.manifest.clips});
+    if(roleId)void api<AnimationLibrary>(`/animations?role_id=${encodeURIComponent(roleId)}`).then(value=>{
+      if(live)setResult({roleId,clips:value.manifest.clips,categories:value.config.categories});
     }).catch(error=>{if(live)notify.current(error.message);});
     return ()=>{live=false;};
   },[roleId,revision]);
-  return result.roleId===roleId?result.clips:[];
+  return result.roleId===roleId?result:{clips:[],categories:{}};
 }
 
 export function Roles({role,clips,report,onSelect}:{role:Role;clips:Clip[];report:Report;onSelect:(id:string)=>void}) {
@@ -131,18 +131,30 @@ export function Roles({role,clips,report,onSelect}:{role:Role;clips:Clip[];repor
   </fieldset>;
 }
 
-export function Animations({role,clips,report,refresh}:{role:Role;clips:Clip[];report:Report;refresh:()=>void}){
+export function Animations({role,clips,categories,report,refresh}:{role:Role;clips:Clip[];categories:Record<string,string>;report:Report;refresh:()=>void}){
   const [search,setSearch]=useState(''),[selected,setSelected]=useState(''),[label,setLabel]=useState(''),[enabled,setEnabled]=useState(true);
+  const [filter,setFilter]=useState(''),[category,setCategory]=useState('ungrouped');
+  const [categoryName,setCategoryName]=useState(''),[addingCategory,setAddingCategory]=useState(false);
+  const [savingCategory,setSavingCategory]=useState(false);
   const [loading,setLoading]=useState(false);
   const input=useRef<HTMLInputElement>(null);
   const chosen=clips.find(clip=>clip.id===selected);
-  function select(clip:Clip){setSelected(clip.id);setLabel(clip.label);setEnabled(clip.enabled);}
+  function select(clip:Clip){setSelected(clip.id);setLabel(clip.label);setEnabled(clip.enabled);setCategory(clip.category);}
+  async function createCategory(){
+    if(!categoryName.trim()||savingCategory)return;
+    setSavingCategory(true);
+    try{
+      const {id}=await api<{id:string}>('/animations/categories','POST',{label:categoryName.trim()});
+      if(chosen)setCategory(id);else setFilter(id);
+      refresh();setAddingCategory(false);setCategoryName('');
+    }catch(error){report((error as Error).message);}finally{setSavingCategory(false);}
+  }
   async function importFiles(files:FileList|File[]){
     if(!files.length)return;
     setLoading(true);
     try{
       for(const file of Array.from(files)){
-        const body=new FormData();body.set('role_id',role.id);body.set('file',file);
+        const body=new FormData();body.set('role_id',role.id);body.set('file',file);body.set('category',filter||'ungrouped');
         await api('/animations/import','POST',body);
       }
       refresh();
@@ -154,28 +166,38 @@ export function Animations({role,clips,report,refresh}:{role:Role;clips:Clip[];r
     void getCurrentWindow().onDragDropEvent(async event=>{
       if(event.payload.type!=='drop'||done)return;
       try{
-        for(const path of event.payload.paths)await api('/animations/import-local','POST',{path,role_id:role.id});
+        for(const path of event.payload.paths)await api('/animations/import-local','POST',{path,role_id:role.id,category:filter||'ungrouped'});
         refresh();
       }catch(error){report((error as Error).message);}
     }).then(off=>{if(done)off();else detach=off;});
     return ()=>{done=true;detach?.();};
-  },[role.id,refresh,report]);
+  },[role.id,refresh,report,filter]);
   async function reveal(clipId?:string){
     try{await invoke('open_animation_directory',{roleId:role.id,clipId,selectFile:!!clipId});}catch(error){report(String(error));}
   }
-  const filtered=clips.filter(clip=>clip.label.toLowerCase().includes(search.trim().toLowerCase()));
+  const filtered=clips.filter(clip=>(!filter||clip.category===filter)&&clip.label.toLowerCase().includes(search.trim().toLowerCase()));
+  const categoryOptions=Object.entries(categories).map(([id,name])=><option key={id} value={id}>{name}</option>);
   return <section className="panel">
     <div className="section-head"><h2>{role.persona.identity.name}的动画</h2><button className="secondary" onClick={()=>void reveal()} disabled={!isTauri()}><FolderOpen size={16}/>打开目录</button></div>
     <button className="drop-area" disabled={loading} onClick={()=>input.current?.click()} onDragOver={event=>event.preventDefault()}
       onDrop={event=>{event.preventDefault();void importFiles(event.dataTransfer.files);}}><Upload size={20}/>{loading?'正在导入':'拖入 WebM 或 MP4，或选择文件'}</button>
     <input type="file" hidden ref={input} accept=".webm,.mp4" multiple onChange={event=>{if(event.target.files)void importFiles(event.target.files);event.target.value='';}}/>
     <div className="asset-layout"><div><label>搜索动画<input value={search} onChange={event=>setSearch(event.target.value)}/></label>
-      <div className="asset-list">{filtered.map(clip=><button className="secondary" aria-pressed={clip.id===selected} onClick={()=>select(clip)} key={clip.id}>{clip.label}</button>)}</div>
+      <div className="asset-category-bar"><label>按分类筛选<select value={filter} onChange={event=>setFilter(event.target.value)}>
+        <option value="">全部分类</option>{categoryOptions}</select></label>
+        <button type="button" className="secondary" onClick={()=>setAddingCategory(value=>!value)}><Plus size={15}/>新建分类</button></div>
+      {addingCategory&&<form className="asset-category-bar" onSubmit={event=>{event.preventDefault();void createCategory();}}>
+        <label>分类名称<input autoFocus required maxLength={50} value={categoryName} onChange={event=>setCategoryName(event.target.value)}/></label>
+        <button type="submit" disabled={savingCategory||!categoryName.trim()}>添加</button></form>}
+      <div className="asset-list">{filtered.map(clip=><button className="secondary" aria-pressed={clip.id===selected} onClick={()=>select(clip)} key={clip.id}>
+        <span>{clip.label}</span>{!filter&&<small>{categories[clip.category]}</small>}</button>)}</div>
       {!filtered.length&&<p className="muted">没有匹配的动画。</p>}</div>
       {chosen&&<div className="asset-preview"><video key={chosen.id} controls playsInline loop autoPlay muted src={animationUrl(chosen)}/>
-        <label>动画名称<input value={label} onChange={event=>setLabel(event.target.value)}/></label>
+        <div className="form-grid"><label>动画名称<input value={label} onChange={event=>setLabel(event.target.value)}/></label>
+          <label>动画分类<select value={category} onChange={event=>setCategory(event.target.value)}>{categoryOptions}</select></label></div>
         <label className="check"><input type="checkbox" checked={enabled} onChange={event=>setEnabled(event.target.checked)}/>启用</label>
-        <div className="actions"><button onClick={()=>void api('/animations','PUT',{role_id:role.id,clip_id:chosen.id,label,category:chosen.category,enabled}).then(refresh).catch(error=>report(error.message))}>保存</button>
+        <div className="actions"><button onClick={()=>void api('/animations','PUT',{role_id:role.id,clip_id:chosen.id,label,category,enabled}).then(refresh).catch(error=>report(error.message))}>保存</button>
+          <button className="secondary" disabled={!role.visible||!chosen.enabled} onClick={()=>void api('/animations/playback','POST',{role_id:role.id,clip_id:chosen.id}).catch(error=>report(error.message))}><Play size={15}/>在桌面播放</button>
           <button className="secondary" disabled={!isTauri()} onClick={()=>void reveal(chosen.id)}>定位文件</button>
           <button className="danger" onClick={()=>{if(window.confirm('删除当前角色的动画绑定？'))void api(`/animations/${chosen.id}?role_id=${role.id}`,'DELETE').then(()=>{setSelected('');refresh();}).catch(error=>report(error.message));}}>删除</button></div>
       </div>}

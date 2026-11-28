@@ -152,9 +152,11 @@ class Runtime(Dialogue):
             await self.end_listening()
         await self.emit('state',self.snapshot())
 
-    async def import_animation(self, identifier, raw, name, label=''):
+    async def import_animation(self, identifier, raw, name, label='', category='ungrouped'):
         self.role(identifier)
-        clip = await asyncio.to_thread(self.animations.import_clip, raw, name, label, 'ungrouped')
+        if category not in self.animations.snapshot()['config']['categories']:
+            raise ValueError('目标分类不存在。')
+        clip = await asyncio.to_thread(self.animations.import_clip, raw, name, label, category)
         values = self.roles()
         role = next((value for value in values if value.id==identifier),None)
         if role is None:
@@ -168,6 +170,24 @@ class Runtime(Dialogue):
         await self.emit('animations', {'role_id':identifier})
         await self.emit('state', self.snapshot())
         return clip
+
+    def playable_animations(self):
+        library = self.animations.snapshot()
+        clips = {clip['id']:clip for clip in library['manifest']['clips'] if clip['enabled'] and not clip.get('deleted')}
+        return {'categories':library['config']['categories'], 'roles':[
+            {'id':role.id,'name':role.persona.identity['name'],
+             'clips':[{key:clips[identifier][key] for key in ('id','label','category')}
+                      for identifier in role.animation_ids if identifier in clips]}
+            for role in self.roles() if role.visible]}
+
+    async def play_animation(self, identifier, clip_id):
+        if self.paused or not self.role(identifier).visible:
+            raise ValueError('请先显示该角色并解除暂停。')
+        clip = next((clip for clip in self.role_animations(identifier)['manifest']['clips']
+                     if clip['id']==clip_id and clip['enabled']),None)
+        if clip is None:
+            raise ValueError('动画未启用或不属于该角色。')
+        await self.emit('animation.play',{'role_id':identifier,'play_id':uid(), 'clip':clip})
 
     async def change_animation(self, identifier, clip_id, changes=None):
         role = self.role(identifier)

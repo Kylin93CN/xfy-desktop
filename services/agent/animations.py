@@ -74,8 +74,10 @@ class AnimationLibrary:
         if any(name == label and key != group_id for key, name in groups.items()):
             raise ValueError('分组名称已存在。')
         saved = self.state()
-        saved['groups'][group_id or 'g_' + uuid4().hex] = label
+        identifier = group_id or 'g_' + uuid4().hex
+        saved['groups'][identifier] = label
         self.db.set('animation_library', saved)
+        return identifier
 
     def delete_group(self, group_id):
         snapshot = self.snapshot()

@@ -19,7 +19,7 @@
 
 ## 常规动画
 
-每个角色可以单独绑定待机、聆听、思考和说话等动画。从「添加待机动画」搜索选择片段，并给各片段设置播放权重。在「动画资源」可导入 WebM 或 MP4，选中后自动预览。已有 dsh-pet 动画包可运行 `python scripts/import-dsh-assets.py "已有动画包目录"` 导入，目录应包含 `videos/`。也可指向[固定版本的 dsh-pet-indesktop 源码](https://github.com/MerZlin/dsh-pet-indesktop/tree/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e)。重启后小肥鱼会使用默认映射，并保留已有角色配置。素材在 `data/dsh-pet/`，按上游署名和个人非商业使用说明管理。见[素材署名](apps/desktop/public/pet-assets/upstream-shenshen/ATTRIBUTION.md)。
+每个角色可以单独绑定待机、聆听、思考和说话等动画。从「添加待机动画」搜索选择片段，并给各片段设置播放权重。在「动画资源」可导入 WebM 或 MP4，选中后自动预览，可创建分类并为片段选择分类。右键选择「播放动画」，再依次选择角色、类别和动画，即可在对应桌宠上播放一遍。已有 dsh-pet 动画包可运行 `python scripts/import-dsh-assets.py "已有动画包目录"` 导入，目录应包含 `videos/`。也可指向[固定版本的 dsh-pet-indesktop 源码](https://github.com/MerZlin/dsh-pet-indesktop/tree/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e)。重启后小肥鱼会使用默认映射，并保留已有角色配置。素材在 `data/dsh-pet/`，按上游署名和个人非商业使用说明管理。见[素材署名](apps/desktop/public/pet-assets/upstream-shenshen/ATTRIBUTION.md)。
 
 ## 离线语音包
 
