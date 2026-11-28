@@ -333,7 +333,13 @@ class Runtime(Dialogue):
             except asyncio.CancelledError:
                 raise
             except Exception as error:
-                if not isinstance(error, (ValueError, ProviderError)):
+                if isinstance(error, ProviderError):
+                    code = {'auth_failed':'DIALOGUE_AUTH', 'quota_exhausted':'DIALOGUE_BALANCE',
+                            'rate_limited':'DIALOGUE_RATE_LIMIT', 'network_error':'DIALOGUE_NETWORK',
+                            'model_unavailable':'DIALOGUE_MODEL', 'image_unsupported':'DIALOGUE_MODEL'}.get(
+                                error.code, 'DIALOGUE_PROVIDER')
+                    LOG.warning('Dialogue failed [XFY_DIAGNOSTIC=%s]', code)
+                elif not isinstance(error, ValueError):
                     LOG.exception('Dialogue failed')
                 await self.notice(str(error) if isinstance(error,(ValueError,ProviderError)) else '对话失败，请检查模型和服务状态。')
             finally:

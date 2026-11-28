@@ -281,7 +281,7 @@ export default function App() {
           </div><MemoryGraphPanel revision={memoryRevision} theme={theme}/></>}
           {section==='voice'&&<VoiceCenter key={role.id} role={role} requestMicrophone={microphone.request} onRecording={setRecording} report={report} onApply={async id=>{
             await api('/roles','PUT',{...role,voice:{...role.voice,provider:'gpt_sovits',custom_id:id}});
-            report('已将训练音色应用到当前角色。',false);
+            report('已将 GPT-SoVITS 音色应用到当前角色。',false);
           }}/>}
           {section==='settings'&&<div className="stack">
             <Preferences state={state} report={report} openVoice={openFunAsr}/>

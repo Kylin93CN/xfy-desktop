@@ -8,16 +8,22 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from .bundles import read_json
 from .models import StrictModel
 
 MAX_REPLY = 16 * 1024
 MAX_LOG_TAIL = 128 * 1024
-EVENTS = {'dialogue': 'Dialogue failed', 'voice_import': 'Local import failed', 'voice_train': 'Local train failed',
-          'http_error': 'Exception in ASGI application'}
+EVENTS = {
+    'dialogue_errors': ('Dialogue failed', 'DIALOGUE_FAILED'),
+    'voice_import_errors': ('Local import failed', 'VOICE_IMPORT_FAILED'),
+    'voice_train_errors': ('Local train failed', 'VOICE_TRAIN_FAILED'),
+    'http_errors': ('Exception in ASGI application', 'SERVICE_HTTP_ERROR'),
+}
 CONFIG = Path(__file__).with_name('support_config.json')
+ERROR_CODES = read_json(Path(__file__).with_name('diagnostic_codes.json'), {})
+CODE_MARKER = re.compile(r'\[XFY_DIAGNOSTIC=([A-Z_]+)\]$')
 
 
 class DiagnosticReport(StrictModel):
@@ -33,6 +39,14 @@ class DiagnosticReport(StrictModel):
     voice_import_errors: int = Field(ge=0, le=MAX_LOG_TAIL)
     voice_train_errors: int = Field(ge=0, le=MAX_LOG_TAIL)
     http_errors: int = Field(ge=0, le=MAX_LOG_TAIL)
+    error_codes: list[str] = Field(default_factory=list, max_length=8)
+
+    @field_validator('error_codes')
+    @classmethod
+    def known_error_codes(cls, codes):
+        if any(code not in ERROR_CODES for code in codes):
+            raise ValueError('诊断报告含未知错误码。')
+        return list(dict.fromkeys(codes))
 
 
 class Release(StrictModel):
@@ -56,7 +70,15 @@ def https_url(value):
 
 
 def setting(name, variable):
-    value = os.getenv(variable) or read_json(CONFIG, {}).get(name, '')
+    override = os.getenv(variable)
+    if override:
+        try:
+            parsed = urlsplit(override)
+            if parsed.scheme == 'http' and parsed.hostname == '127.0.0.1' and parsed.username is None:
+                return override
+        except ValueError:
+            return ''
+    value = override or read_json(CONFIG, {}).get(name, '')
     return value if isinstance(value, str) and https_url(value) else ''
 
 
@@ -105,6 +127,18 @@ def log_tail(path):
         return ''
 
 
+def recent_error_codes(raw):
+    codes = []
+    for line in reversed(raw.splitlines()):
+        match = CODE_MARKER.search(line)
+        code = match.group(1) if match else next((value for phrase, value in EVENTS.values() if phrase in line), None)
+        if code in ERROR_CODES and code not in codes:
+            codes.append(code)
+            if len(codes) == 8:
+                break
+    return codes
+
+
 def preview(runtime):
     status = runtime.voice_jobs.status()
     job = status['job'] or {}
@@ -112,8 +146,7 @@ def preview(runtime):
     report = DiagnosticReport(version=app_version(runtime.root), asr_available=status['asr_installed'],
         voice_engines=sorted(status['engines']), running_engine=status['running'], voice_job=job.get('kind'),
         voice_job_state=job.get('state'), checksum_warning=bool(job.get('warning')),
-        dialogue_errors=raw.count(EVENTS['dialogue']), voice_import_errors=raw.count(EVENTS['voice_import']),
-        voice_train_errors=raw.count(EVENTS['voice_train']), http_errors=raw.count(EVENTS['http_error']))
+        error_codes=recent_error_codes(raw), **{key:raw.count(phrase) for key, (phrase, _) in EVENTS.items()})
     return {'report':report.model_dump(), 'upload_available':bool(setting('diagnostics_url','XFY_DIAGNOSTICS_URL'))}
 
 

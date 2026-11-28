@@ -56,7 +56,7 @@ export function DiagnosticsUpload(){
     <dialog ref={dialog} className="permission-dialog diagnostics-dialog" aria-labelledby="diagnostics-title"
       onCancel={event=>{if(uploading)event.preventDefault();}}>
       <div className="stack"><h2 id="diagnostics-title">上传诊断日志</h2>
-        <p className="muted">仅发送预览中的版本、语音服务状态和错误计数。确认后上传。</p>
+        <p className="muted">仅发送预览中的版本、语音服务状态、错误计数和错误码。确认后上传。</p>
         {loading&&<p role="status">正在读取诊断信息…</p>}
         {preview&&<textarea readOnly aria-label="将要上传的诊断内容" rows={8} value={JSON.stringify(preview.report,null,2)}/>}
         {preview&&!preview.upload_available&&<p className="muted">云端日志接收地址尚未启用。</p>}

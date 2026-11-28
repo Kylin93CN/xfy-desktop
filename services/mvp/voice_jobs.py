@@ -1,6 +1,7 @@
 import asyncio
 from array import array
 from contextlib import asynccontextmanager
+import errno
 import io
 import json
 import logging
@@ -66,6 +67,17 @@ def character_error(expected, observed):
     return row[-1]/max(1,len(first))
 
 
+def voice_job_error(kind, error):
+    message = str(error)
+    code = f'VOICE_{kind.upper()}'
+    if (isinstance(error, OSError) and error.errno == errno.ENOSPC
+            or message.startswith(('目标磁盘空间不足', '训练需要至少'))):
+        return f'{code}_DISK'
+    if kind == 'import' and message.startswith(('ZIP 为空', 'ZIP 无法读取', '无法识别 ZIP')):
+        return 'VOICE_IMPORT_ARCHIVE'
+    return f'{code}_FAILED'
+
+
 class VoiceJobs:
     def __init__(self, runtime):
         self.runtime = runtime
@@ -125,9 +137,10 @@ class VoiceJobs:
             except (CancelledImport, asyncio.CancelledError):
                 self.current = {**self.current, 'state':'cancelled', 'phase':'已取消'}
             except ValueError as error:
+                LOG.warning('Local %s failed [XFY_DIAGNOSTIC=%s]', kind, voice_job_error(kind, error))
                 self.current = {**self.current, 'state':'error', 'message':str(error)}
-            except Exception:
-                LOG.exception('Local %s failed', kind)
+            except Exception as error:
+                LOG.exception('Local %s failed [XFY_DIAGNOSTIC=%s]', kind, voice_job_error(kind, error))
                 self.current = {**self.current, 'state':'error', 'message':'任务失败，请检查本机磁盘和语音运行日志。'}
 
         self.task = asyncio.create_task(execute())

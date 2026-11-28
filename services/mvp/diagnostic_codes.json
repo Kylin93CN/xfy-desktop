@@ -1,0 +1,15 @@
+{
+  "DIALOGUE_AUTH": "模型服务未接受当前凭据。",
+  "DIALOGUE_BALANCE": "模型服务余额或额度不足。",
+  "DIALOGUE_RATE_LIMIT": "模型服务限制了请求频率。",
+  "DIALOGUE_NETWORK": "连接模型服务失败或已中断。",
+  "DIALOGUE_MODEL": "所选模型不可用或不支持当前输入。",
+  "DIALOGUE_PROVIDER": "模型服务返回异常。",
+  "DIALOGUE_FAILED": "处理角色对话时发生错误。",
+  "VOICE_IMPORT_ARCHIVE": "语音 ZIP 损坏、为空或缺少运行文件。",
+  "VOICE_IMPORT_DISK": "可用磁盘空间不足，无法解压语音包。",
+  "VOICE_IMPORT_FAILED": "导入语音包失败。",
+  "VOICE_TRAIN_DISK": "可用磁盘空间不足，无法训练音色。",
+  "VOICE_TRAIN_FAILED": "训练音色失败。",
+  "SERVICE_HTTP_ERROR": "本地服务处理请求时发生异常。"
+}

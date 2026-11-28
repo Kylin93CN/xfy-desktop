@@ -13,6 +13,7 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
   const [status,setStatus]=useState(initial),[working,setWorking]=useState(false),[previewing,setPreviewing]=useState(false);
   const [preview,setPreview]=useState(""),[engine,setEngine]=useState<VoiceEngine>(role.voice.provider),[line,setLine]=useState("你好，我是陪在你身边的小肥鱼。");
   const [edgeName,setEdgeName]=useState(role.voice.edge_name);
+  const [sovitsVoice,setSovitsVoice]=useState(role.voice.custom_id),[applying,setApplying]=useState(false);
   const [pendingService,setPendingService]=useState<{id:string;enabled:boolean}|null>(null);
   const [activating,setActivating]=useState('');
   const [file,setFile]=useState<File|null>(null),[name,setName]=useState(""),[transcript,setTranscript]=useState(""),[recording,setRecording]=useState(false);
@@ -20,11 +21,15 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
   const recordingRequest=useRef(0);
   const player=useRef<HTMLAudioElement>(null),objectUrl=useRef("");
   const resetDialog=useRef<HTMLDialogElement>(null);
+  const previewEngine=useRef<HTMLSelectElement>(null);
   const [resetError,setResetError]=useState('');
   const available=status.job?.state!=="running";
   const packages=status.packages??[];
   const trainReady=Boolean(status.engines.breeze&&status.engines.sovits?.training);
   const latest=status.job?.kind==="train"&&status.job.state==="done"?status.job.result?.id:undefined;
+  const selectedSovitsVoice=status.voices.some(item=>item.id===sovitsVoice)?sovitsVoice:'';
+  const currentSovitsVoice=role.voice.provider==='gpt_sovits'&&role.voice.custom_id===selectedSovitsVoice;
+  const engineMissing=(engine==='gpt_sovits'&&!status.engines.sovits);
   const refresh=()=>api<VoiceStatus>('/tts/status').then(setStatus);
 
   useEffect(()=>{
@@ -68,7 +73,8 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
     setPreviewing(true);
     try{
       const result=await fetch('/v1/tts/preview',{method:'POST',headers:{'Content-Type':'application/json','X-Pet-Client':'desktop'},
-        body:JSON.stringify({role_id:role.id,engine,text:line,...(engine==='edge'?{edge_name:edgeName}:{})})});
+        body:JSON.stringify({role_id:role.id,engine,text:line,...(engine==='edge'?{edge_name:edgeName}:{}),
+          ...(engine==='gpt_sovits'?{custom_id:selectedSovitsVoice}:{})})});
       if(!result.ok){const issue=await result.json();throw new Error(issue.message||'试听未完成。');}
       if(objectUrl.current)URL.revokeObjectURL(objectUrl.current);
       objectUrl.current=URL.createObjectURL(await result.blob());setPreview(objectUrl.current);
@@ -88,6 +94,13 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
     try{setStatus(await api<VoiceStatus>(`/tts/packages/${engine}`,'PUT',{sha256}));}
     catch(error){report((error as Error).message);}
     finally{setActivating('');}
+  }
+
+  async function applySovitsVoice(id:string){
+    setApplying(true);
+    try{await onApply(id);setSovitsVoice(id);}
+    catch(error){report((error as Error).message);}
+    finally{setApplying(false);}
   }
 
   function openDownload(url:string){
@@ -188,7 +201,9 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
             <div className="actions"><button onClick={()=>void control(id,installed.state!=='running')}
               disabled={!available||working||previewing||!!pendingService||!!activating||phase==='starting'||phase==='stopping'}>
               {phase==='running'?'关闭':'启动'} {label}
-            </button></div></>}
+            </button>{id==='sovits'&&<button type="button" onClick={()=>{
+              setEngine('gpt_sovits');previewEngine.current?.focus();
+            }}>选择角色音色</button>}</div></>}
           {packageActions(id)}
         </article>;
       })}
@@ -217,13 +232,24 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
     </section>
     <section className="panel">
       <div className="section-head"><h2>试听</h2><span className="muted">{role.persona.identity.name}</span></div>
-      <div className="form-grid"><label>合成引擎<select value={engine} onChange={event=>setEngine(event.target.value as VoiceEngine)}>
+      <div className="form-grid"><label>合成引擎<select ref={previewEngine} value={engine} onChange={event=>setEngine(event.target.value as VoiceEngine)}>
         {Object.entries(voiceEngines).map(([value,label])=><option key={value} value={value}>{label}</option>)}
       </select></label>{engine==='edge'&&<label>试听音色<select value={edgeName} onChange={event=>setEdgeName(event.target.value)}>
         {Object.entries(edgeVoices).map(([value,label])=><option key={value} value={value}>{label}</option>)}
+      </select></label>}{engine==='gpt_sovits'&&<label>GPT-SoVITS 音色<select value={selectedSovitsVoice}
+        disabled={engineMissing||previewing||applying} onChange={event=>setSovitsVoice(event.target.value)}>
+        <option value="">{status.engines.sovits?.voice||'可莉'}（随包默认）</option>
+        {status.voices.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>}</div>
+      {engine==='gpt_sovits'&&<p className="muted">{engineMissing?'请先导入并启用 GPT-SoVITS ZIP。':status.voices.length===0
+        ?'已安装的语音包内含可莉。使用下方「一键训练 GPT-SoVITS」后，新音色也会出现在这里。'
+        :'试听后，可把所选音色应用到当前角色。'}</p>}
       <label>试听台词<input maxLength={800} value={line} onChange={event=>setLine(event.target.value)}/></label>
-      <div className="actions"><button disabled={!available||previewing||!!pendingService||!!activating||!line.trim()} onClick={()=>void listen()}><Play size={15}/>{previewing?'正在生成':'试听音色'}</button></div>
+      <div className="actions"><button disabled={!available||previewing||!!pendingService||!!activating||!line.trim()||engineMissing}
+        onClick={()=>void listen()}><Play size={15}/>{previewing?'正在生成':'试听音色'}</button>
+        {engine==='gpt_sovits'&&<button type="button" disabled={engineMissing||applying||currentSovitsVoice}
+          onClick={()=>void applySovitsVoice(selectedSovitsVoice)}>{currentSovitsVoice?'当前角色正在使用':applying?'正在应用…':'应用到当前角色'}</button>}
+      </div>
       {preview&&<audio ref={player} controls src={preview} aria-label="试听播放"/>}
     </section>
     <section className="panel">
@@ -239,10 +265,10 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
       <div className="actions"><button disabled={!trainReady||!available||working||!!pendingService||!!activating||recording||!file||!transcript.trim()}
         onClick={()=>void train()}>开始训练</button></div>
       {latest&&<div className="trained"><audio controls src={`/v1/tts/voices/${latest}/preview`} aria-label="训练结果试听"/>
-        <button className="secondary" onClick={()=>void onApply(latest).catch(error=>report(error.message))}>应用到当前角色</button></div>}
+        <button className="secondary" disabled={applying} onClick={()=>void applySovitsVoice(latest)}>应用训练音色</button></div>}
       {status.voices.length>0&&<ul className="trained-list">{status.voices.map(voice=><li key={voice.id}><span>{voice.name}</span>
         <button className="secondary" onClick={()=>listenTrained(voice.id)}>试听</button>
-        <button className="secondary" onClick={()=>void onApply(voice.id).catch(error=>report(error.message))}>应用</button></li>)}</ul>}
+        <button className="secondary" disabled={applying} onClick={()=>void applySovitsVoice(voice.id)}>应用</button></li>)}</ul>}
     </section>
   </div>;
 }

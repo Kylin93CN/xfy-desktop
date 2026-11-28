@@ -35,6 +35,7 @@ class Text(StrictModel):
 class VoicePreview(Text):
     engine: VoiceEngine | None = None
     edge_name: EdgeVoiceName | None = None
+    custom_id: str | None = Field(default=None, pattern=r'^([a-f0-9]{32})?$')
 
 
 class Ack(StrictModel):
@@ -511,7 +512,12 @@ def create_app(root=ROOT, data=None):
             raise ValueError('语音配置正在更新，请稍后再试。')
         if not body.text.strip():
             raise ValueError('请输入试听台词。')
-        result=await runtime.speech(runtime.role(body.role_id),body.text.strip(),body.engine,body.edge_name)
+        role = runtime.role(body.role_id)
+        if body.custom_id is not None:
+            if body.custom_id and not any(voice['id'] == body.custom_id for voice in runtime.portable.custom_voices()):
+                raise ValueError('所选音色不存在，请重新选择。')
+            role.voice.custom_id = body.custom_id
+        result=await runtime.speech(role,body.text.strip(),body.engine,body.edge_name)
         return Response(result.audio,media_type=result.mime_type)
 
     @app.post('/v1/tts/train')

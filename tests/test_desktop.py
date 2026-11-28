@@ -164,7 +164,9 @@ class DesktopApiTests(unittest.TestCase):
             response=AsyncMock(side_effect=[{'version':'0.10.0','url':'javascript:invalid'}, {'id':'0'*36}])
             config={'XFY_UPDATE_URL':'https://test.invalid/update','XFY_DIAGNOSTICS_URL':'https://test.invalid/upload'}
             with patch.dict('os.environ',config), patch('services.mvp.support.request_json',response), \
-                patch('services.mvp.support.log_tail',return_value='Dialogue failed\napi_key=never-upload-this'), TestClient(app) as client:
+                patch('services.mvp.support.log_tail',return_value=(
+                    'Dialogue failed [XFY_DIAGNOSTIC=DIALOGUE_AUTH]\n'
+                    'api_key=never-upload-this\n[XFY_DIAGNOSTIC=PRIVATE_TAG]')), TestClient(app) as client:
                 client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
                 version=client.get('/v1/support/update').json()
                 self.assertTrue(version['available'])
@@ -173,11 +175,33 @@ class DesktopApiTests(unittest.TestCase):
                 self.assertTrue(preview['upload_available'])
                 report=preview['report']
                 self.assertEqual(report['dialogue_errors'],1)
+                self.assertEqual(report['error_codes'],['DIALOGUE_AUTH'])
                 self.assertNotIn('never-upload-this',json.dumps(report))
                 response.assert_awaited_once_with('GET','https://test.invalid/update')
                 accepted=client.post('/v1/support/diagnostics',json=report)
                 self.assertEqual(accepted.json(),{'id':'0'*36})
                 response.assert_awaited_with('POST','https://test.invalid/upload',payload=report)
+
+    def test_sovits_preview_can_use_bundled_or_trained_voice_without_changing_role(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app = create_app(data=temporary)
+            runtime = app.state.runtime
+            custom = 'a' * 32
+            with patch.object(runtime.portable, 'custom_voices', return_value=[{'id':custom}]), \
+                 patch.object(runtime, 'speech', new=AsyncMock()) as speech, TestClient(app) as client:
+                speech.return_value.audio = b'RIFF-audio'
+                speech.return_value.mime_type = 'audio/wav'
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                body = {'role_id':'default', 'engine':'gpt_sovits', 'text':'试听'}
+                for selected in (custom, ''):
+                    response = client.post('/v1/tts/preview',json={**body,'custom_id':selected})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(speech.await_args.args[0].voice.custom_id, selected)
+                self.assertEqual(runtime.role('default').voice.provider, 'edge')
+                self.assertEqual(runtime.role('default').voice.custom_id, '')
+                rejected = client.post('/v1/tts/preview',json={**body,'custom_id':'b'*32})
+                self.assertIn('所选音色不存在', rejected.text)
+                self.assertEqual(speech.await_count, 2)
 
     def test_reset_clears_package_selection_and_resets_voice_without_removing_data(self):
         with tempfile.TemporaryDirectory() as temporary:
