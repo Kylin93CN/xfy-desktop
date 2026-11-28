@@ -1,10 +1,11 @@
-import {useCallback,useEffect,useRef,useState} from "react";
+import {useCallback,useEffect,useLayoutEffect,useRef,useState} from "react";
 import {Bot,ChevronRight,CircleHelp,Fish,Film,House,Mic,MicOff,Monitor,Orbit,MessagesSquare,Plus,Radio,Settings2,Square,Volume2,X} from "lucide-react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
 import {getCurrentWindow} from "@tauri-apps/api/window";
 import {api} from "./api";
 import {useAppearance,type Theme} from "./appearance";
+import BackupActions from "./BackupActions";
 import {useDesktopConnection} from "./desktopConnection";
 import HomeOverview from "./HomeOverview";
 import MemoryGraphPanel from "./MemoryGraphPanel";
@@ -18,7 +19,7 @@ const sections=[
   {id:"home",title:"首页",description:"查看桌面角色，预览动作和语音配置。",Icon:House},
   {id:"roles",title:"角色与桌面",description:"管理桌面伙伴、人设和动画状态。",Icon:Bot},
   {id:"animations",title:"动画资源",description:"导入角色的动画，预览并管理文件。",Icon:Film},
-  {id:"chat",title:"对话",description:"与一个角色交谈，或给两个角色安排同一个话题。",Icon:MessagesSquare},
+  {id:"chat",title:"对话",description:"选择一个角色，查看聊天记录或开始对话。",Icon:MessagesSquare},
   {id:"memory",title:"记忆图谱",description:"查看小肥鱼在本机积累的记忆和最近召回的内容。",Icon:Orbit},
   {id:"voice",title:"语音与模型",description:"导入离线语音包、试听音色和训练新音色。",Icon:Volume2},
   {id:"settings",title:"设置与日志",description:"配置聊天模型、语音识别和常用词。",Icon:Settings2},
@@ -26,57 +27,66 @@ const sections=[
 type Section=typeof sections[number]["id"];
 type Notice={text:string;error:boolean};
 type AudioEvent={id:string;run_id:string};
-type Turn={role:string;content:string};
+type ChatMessage={id:string;role:'user'|'assistant';content:string};
+const chatPageSize=24;
 function setNativeTheme(theme:Theme){
   if(isTauri())void getCurrentWindow().setTheme(theme).catch(()=>{});
 }
 
-function Conversation({role,state,revision,duet,report}:{role:Role;state:Snapshot;revision:number;duet:Turn[];report:(message:string,error?:boolean)=>void}) {
+function Conversation({role,state,revision,report}:{
+  role:Role;state:Snapshot;revision:number;report:(message:string,error?:boolean)=>void;
+}) {
   const [input,setInput]=useState("");
-  const [history,setHistory]=useState<{role:string;content:string}[]>([]);
-  const [other,setOther]=useState("");
-  const [topic,setTopic]=useState("");
-  const [rounds,setRounds]=useState(2);
-  const [gap,setGap]=useState(1);
+  const [history,setHistory]=useState<{messages:ChatMessage[];hasOlder:boolean}>({messages:[],hasOlder:false});
+  const [loadingOlder,setLoadingOlder]=useState(false);
   const thread=useRef<HTMLDivElement>(null);
-  const peers=state.roles.filter(item=>item.id!==role.id);
-  const peer=peers.find(item=>item.id===other)??peers[0];
+  const previousLatest=useRef<string|undefined>(undefined);
+  const name=role.persona.identity.name;
+  const rolePath=encodeURIComponent(role.id);
+  const historyPath=`/history/${rolePath}/page?limit=${chatPageSize+1}`;
+  const oldestId=history.messages[0]?.id;
+  const latestId=history.messages.at(-1)?.id;
   const busy=Boolean(state.run_id)||state.paused;
   useEffect(()=>{
     let active=true;
-    void api<typeof history>(`/history/${encodeURIComponent(role.id)}`).then(rows=>{if(active)setHistory(rows);}).catch(error=>report(error.message));
+    void api<ChatMessage[]>(historyPath).then(rows=>{
+      if(active)setHistory({messages:rows.slice(-chatPageSize),hasOlder:rows.length>chatPageSize});
+    }).catch(error=>{if(active)report(error.message);});
     return ()=>{active=false;};
-  },[role.id,revision,state.run_id,report]);
-  useEffect(()=>{if(thread.current)thread.current.scrollTop=thread.current.scrollHeight;},[history]);
-  return <div className="two-column">
-    <section className="card"><h2>和 {role.persona.identity.name} 聊天</h2>
+  },[historyPath,revision,state.run_id,report]);
+  useLayoutEffect(()=>{
+    if(thread.current)thread.current.scrollTop=latestId!==previousLatest.current?thread.current.scrollHeight:0;
+    previousLatest.current=latestId;
+  },[oldestId,latestId]);
+
+  async function loadOlder(){
+    const first=history.messages[0];
+    if(!first)return;
+    setLoadingOlder(true);
+    try{
+      const rows=await api<ChatMessage[]>(`${historyPath}&before=${encodeURIComponent(first.id)}`);
+      setHistory(current=>current.messages[0]?.id===first.id?{
+        messages:[...rows.slice(-chatPageSize),...current.messages],hasOlder:rows.length>chatPageSize,
+      }:current);
+    }catch(error){report((error as Error).message);}
+    finally{setLoadingOlder(false);}
+  }
+
+  return <>
+    {history.hasOlder&&<button className="older-messages" type="button" disabled={loadingOlder} onClick={()=>void loadOlder()}>
+      {loadingOlder?'正在加载…':'查看更早的消息'}
+    </button>}
       <div className="conversation" ref={thread} aria-live="polite">
-        {history.length===0&&<p className="muted">还没有消息。可以输入文字，也可以用唤醒词开始语音对话。</p>}
-        {history.map((item,index)=><article key={index} data-speaker={item.role}>
-          <strong>{item.role==='user'?"你":role.persona.identity.name}</strong><p>{item.content}</p></article>)}
+        {history.messages.length===0&&<p className="muted">还没有消息。可以输入文字，也可以用唤醒词开始语音对话。</p>}
+        {history.messages.map(item=><article key={item.id} data-speaker={item.role}>
+          <strong>{item.role==='user'?"你":name}</strong><p>{item.content}</p></article>)}
       </div>
       <form className="message-form" onSubmit={event=>{event.preventDefault();if(!input.trim()||busy)return;
         void api('/chat','POST',{role_id:role.id,text:input.trim()}).then(()=>setInput("")).catch(error=>report(error.message));}}>
         <input aria-label="消息" placeholder="输入一句话" value={input} maxLength={800} onChange={event=>setInput(event.target.value)}/>
         <button className="primary" disabled={!input.trim()||busy}>发送</button>
       </form>
-    </section>
-    <section className="card stack"><h2>双角色对话</h2>
-      {peer?<form className="stack" onSubmit={event=>{event.preventDefault();if(!topic.trim()||busy)return;
-        void api('/duet','POST',{role_ids:[role.id,peer.id],topic:topic.trim(),rounds,gap}).catch(error=>report(error.message));}}>
-        <label>第二位角色<select value={peer.id} onChange={event=>setOther(event.target.value)}>
-          {peers.map(item=><option key={item.id} value={item.id}>{item.persona.identity.name}</option>)}
-        </select></label>
-        <label>对话主题<textarea value={topic} onChange={event=>setTopic(event.target.value)} maxLength={800} rows={3}/></label>
-        <div className="form-grid"><label>轮数<input type="number" min={1} max={6} required value={rounds} onChange={event=>setRounds(Number(event.target.value))}/></label>
-          <label>轮流说话的间隔（秒）<input type="number" min={0} max={10} step={.1} required value={gap} onChange={event=>setGap(Number(event.target.value))}/></label></div>
-        <button className="primary" disabled={!topic.trim()||busy}>开始双角色对话</button>
-      </form>:<p className="muted">创建第二个角色后即可开始。</p>}
-      {duet.length>0&&<div className="conversation duet-log" aria-label="双角色对白" aria-live="polite">
-        {duet.map((turn,index)=><article key={index}><strong>{turn.role}</strong><p>{turn.content}</p></article>)}
-      </div>}
-    </section>
-  </div>;
+  </>;
 }
 
 export default function App() {
@@ -91,7 +101,6 @@ export default function App() {
   const [clipRevision,refreshClips]=useState(0);
   const [memoryRevision,refreshMemory]=useState(0);
   const [chatRevision,refreshChat]=useState(0);
-  const [duet,setDuet]=useState<Turn[]>([]);
   const [mic,setMicState]=useState(()=>localStorage.getItem('xfy-microphone')!=='off');
   const setMic=useCallback((enabled:boolean)=>{
     setMicState(enabled);
@@ -160,8 +169,7 @@ export default function App() {
     }
     if(type==='animations')refreshClips(value=>value+1);
     if(type==='memory.updated')refreshMemory(value=>value+1);
-    if(type==='message')refreshChat(value=>value+1);
-    if(type==='duet')setDuet(payload.turns);
+    if(type==='message'||type==='history.updated')refreshChat(value=>value+1);
   },value=>{setConnected(value);if(!value)stopSound();});
   useEffect(()=>stopSound,[stopSound]);
   useEffect(()=>{localStorage.setItem('xfy-microphone',mic?'on':'off');},[mic]);
@@ -247,9 +255,21 @@ export default function App() {
           {section==='home'&&<HomeOverview key={role.id} role={role} clips={clips} state={state} micOn={micOn} onSelect={setSelected} onNavigate={navigate}/>}
           {section==='roles'&&<Roles key={role.id} role={role} clips={clips} report={report} onSelect={setSelected}/>}
           {section==='animations'&&<Animations key={role.id} role={role} clips={clips} categories={categories} report={report} refresh={()=>refreshClips(value=>value+1)}/>}
-          {section==='chat'&&<Conversation key={role.id} role={role} state={state} revision={chatRevision} duet={duet} report={report}/>}
-          {section==='memory'&&<><label className="switch memory-toggle"><input type="checkbox" checked={state.auto_memory} onChange={event=>
-            void api('/memory/automatic','PUT',{enabled:event.target.checked}).catch(error=>report(error.message))}/>自动提取长期记忆</label><MemoryGraphPanel revision={memoryRevision} theme={theme}/></>}
+          {section==='chat'&&<section className="card">
+            <div className="section-head">
+              <label className="chat-role">聊天角色<select value={role.id} onChange={event=>setSelected(event.target.value)}>
+                {state.roles.map(item=><option key={item.id} value={item.id}>{item.persona.identity.name}</option>)}
+              </select></label>
+              <BackupActions key={role.id} path={`/backups/chat/${encodeURIComponent(role.id)}`} label="聊天记录"
+                target={role.persona.identity.name} report={report}/>
+            </div>
+            <Conversation key={role.id} role={role} state={state} revision={chatRevision} report={report}/>
+          </section>}
+          {section==='memory'&&<><div className="section-head memory-controls">
+            <label className="switch"><input type="checkbox" checked={state.auto_memory} onChange={event=>
+              void api('/memory/automatic','PUT',{enabled:event.target.checked}).catch(error=>report(error.message))}/>自动提取长期记忆</label>
+            <BackupActions path="/backups/memory" label="记忆图谱" report={report}/>
+          </div><MemoryGraphPanel revision={memoryRevision} theme={theme}/></>}
           {section==='voice'&&<VoiceCenter key={role.id} role={role} requestMicrophone={microphone.request} onRecording={setRecording} report={report} onApply={async id=>{
             await api('/roles','PUT',{...role,voice:{...role.voice,provider:'gpt_sovits',custom_id:id}});
             report('已将训练音色应用到当前角色。',false);

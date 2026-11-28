@@ -1,12 +1,10 @@
 """Read-only view of the primary role's active memories."""
 
+import json
 from services.agent.memory.service import SECRET
 
 
-def memory_graph(runtime):
-    records = runtime.memory.list('primary')
-    if not records:
-        return {'records': [], 'recall': None}
+def memory_originals(runtime, records):
     original = {
         row['id']: row['content'] for row in runtime.db.rows(
             """SELECT m.id, msg.content
@@ -16,6 +14,22 @@ def memory_graph(runtime):
         )
         if not SECRET.search(row['content'])
     }
+    for record in records:
+        try:
+            data = json.loads(record['structured_data'] or '{}')
+        except (TypeError, json.JSONDecodeError):
+            continue
+        text = data.get('original') if isinstance(data, dict) else None
+        if isinstance(text, str) and text and not SECRET.search(text):
+            original[record['id']] = text
+    return original
+
+
+def memory_graph(runtime):
+    records = runtime.memory.list('primary')
+    if not records:
+        return {'records': [], 'recall': None}
+    original = memory_originals(runtime, records)
     visible = [
         {**{key: row[key] for key in ('id', 'type', 'content', 'source', 'created_at', 'updated_at')},
          'original': original.get(row['id'], '')}

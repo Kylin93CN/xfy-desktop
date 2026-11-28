@@ -62,6 +62,62 @@ class OfflineImportTests(unittest.TestCase):
 
 
 class DesktopApiTests(unittest.TestCase):
+    def test_chat_backup_restores_all_messages_to_the_selected_role_once(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            runtime=app.state.runtime
+            with TestClient(app) as client:
+                self.assertEqual(client.get('/v1/backups/chat/default').status_code,401)
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                peer=client.post('/v1/roles',json={'name':'另一位角色'}).json()['id']
+                for number in range(30):
+                    runtime.append('default','user',f'原消息 {number:02}')
+                runtime.append(peer,'assistant','已有消息')
+                archive=client.get('/v1/backups/chat/default')
+                self.assertIn('attachment;',archive.headers['content-disposition'])
+                self.assertEqual(len(archive.json()['messages']),30)
+                target='/v1/backups/chat/'+peer
+                self.assertEqual(client.post(target,content=archive.content).json(),{'added':30,'skipped':0})
+                self.assertEqual(client.post(target,content=archive.content).json(),{'added':0,'skipped':30})
+                history='/v1/history/'+peer+'/page'
+                latest=client.get(history).json()
+                self.assertEqual(len(latest),24)
+                self.assertEqual(latest[-1]['content'],'已有消息')
+                earlier=client.get(history,params={'before':latest[0]['id']}).json()
+                self.assertEqual([row['content'] for row in earlier],[f'原消息 {n:02}' for n in range(7)])
+                invalid=archive.json()
+                invalid['messages'][-1]['content']='密码 fixture'
+                self.assertEqual(client.post(target,json=invalid).status_code,400)
+                self.assertEqual(len(client.get(target).json()['messages']),31)
+                self.assertIn(client.post('/v1/duet',json={}).status_code,(404,405))
+
+    def test_memory_backup_keeps_original_text_and_merges_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source=create_app(data=Path(temporary)/'source')
+            with TestClient(source) as client:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                runtime=source.state.runtime
+                text='记住，我在整理离线档案。'
+                message=runtime.append('default','user',text)
+                runtime.memory.extract('primary',text,'desktop',source_ref=message)
+                runtime.memory.write('primary','profile','备份里的称呼',key='name')
+                archive=client.get('/v1/backups/memory')
+
+            target=create_app(data=Path(temporary)/'target')
+            with TestClient(target) as client:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                runtime=target.state.runtime
+                runtime.memory.write('primary','profile','本地的称呼',key='name')
+                path='/v1/backups/memory'
+                self.assertEqual(client.post(path,content=b'{}').status_code,400)
+                self.assertEqual(client.post(path,content=archive.content).json(),{'added':1,'skipped':1})
+                self.assertEqual(client.post(path,content=archive.content).json(),{'added':0,'skipped':2})
+                records=client.get('/v1/memory-graph').json()['records']
+                self.assertEqual({row['content'] for row in records},{'我在整理离线档案。','本地的称呼'})
+                self.assertEqual(next(row['original'] for row in records if row['type']=='fact'),text)
+                self.assertEqual(client.get('/v1/history/default').json(),[])
+                self.assertEqual(runtime.memory.retrieve('primary','离线档案')[0]['content'],'我在整理离线档案。')
+
     def test_animation_categories_and_playback_only_reach_the_selected_visible_role(self):
         with tempfile.TemporaryDirectory() as temporary:
             app=create_app(data=temporary)

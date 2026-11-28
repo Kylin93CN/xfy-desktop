@@ -5,7 +5,7 @@ from pathlib import Path
 import secrets
 from typing import Literal
 
-from fastapi import FastAPI, File, Form, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 import numpy as np
@@ -15,6 +15,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from services.agent.animations import MAX_UPLOAD
 from services.agent.providers.base import ProviderError, credential_get, credential_set
 from services.agent.memory.service import TYPES
+from .backups import ChatBackup, MemoryBackup, export_chat, export_memory, import_chat, import_memory, read_backup
 from .memory_graph import memory_graph
 from .models import EdgeVoiceName, Role, Settings, StrictModel, VoiceEngine
 from .persona_skill import optimize_persona
@@ -33,13 +34,6 @@ class Text(StrictModel):
 class VoicePreview(Text):
     engine: VoiceEngine | None = None
     edge_name: EdgeVoiceName | None = None
-
-
-class Duet(StrictModel):
-    role_ids: list[str] = Field(min_length=2,max_length=2)
-    topic: str = Field(min_length=1,max_length=800)
-    rounds: int = Field(default=1,ge=1,le=6)
-    gap: float = Field(default=1,ge=0,le=10)
 
 
 class Ack(StrictModel):
@@ -250,13 +244,28 @@ def create_app(root=ROOT, data=None):
         return await runtime.chat(body.role_id,body.text.strip())
 
     @app.get('/v1/history/{role_id}')
-    async def history(role_id:str):
+    async def history(role_id: str):
         runtime.role(role_id)
         return runtime.history(role_id)
 
-    @app.post('/v1/duet')
-    async def duet(body:Duet):
-        return await runtime.duet(body.role_ids,body.topic,body.rounds,body.gap)
+    @app.get('/v1/history/{role_id}/page')
+    async def history_page(role_id: str, before: str | None = Query(default=None, max_length=200),
+                           limit: int = Query(default=24, ge=1, le=100)):
+        runtime.role(role_id)
+        return runtime.history_page(role_id, before=before, limit=limit)
+
+    @app.get('/v1/backups/chat/{role_id}')
+    async def chat_backup(role_id: str):
+        return export_chat(runtime, runtime.role(role_id))
+
+    @app.post('/v1/backups/chat/{role_id}')
+    async def restore_chat(role_id: str, request: Request):
+        runtime.role(role_id)
+        backup = await read_backup(request, ChatBackup)
+        result = import_chat(runtime, role_id, backup)
+        if result['added']:
+            await runtime.emit('history.updated', {'role_id': role_id})
+        return result
 
     @app.post('/v1/stop')
     async def stop():
@@ -323,6 +332,18 @@ def create_app(root=ROOT, data=None):
     @app.get('/v1/memory-graph')
     async def graph():
         return memory_graph(runtime)
+
+    @app.get('/v1/backups/memory')
+    async def memory_backup():
+        return export_memory(runtime)
+
+    @app.post('/v1/backups/memory')
+    async def restore_memory(request: Request):
+        backup = await read_backup(request, MemoryBackup)
+        result = import_memory(runtime, backup)
+        if result['added']:
+            await runtime.emit('memory.updated', {'role_id': 'default'})
+        return result
 
     @app.put('/v1/memory/automatic')
     async def automatic(body:Enabled):

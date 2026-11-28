@@ -373,28 +373,6 @@ class Runtime(Dialogue):
             await self.speak(identifier,answer)
         return await self.start(operation)
 
-    async def duet(self, roles, topic, rounds, gap):
-        if len(set(roles))!=2 or SECRET.search(topic):
-            raise ValueError('请选择两个不同的角色和普通对话话题。')
-        for identifier in roles:
-            if not self.role(identifier).visible:
-                raise ValueError('请先显示对话角色。')
-
-        async def operation():
-            exchange=[]
-            await self.emit('duet',{'turns':[]})
-            for index in range(rounds*2):
-                identifier=roles[index%2]
-                role=self.role(identifier)
-                await self.frame(identifier,'thinking')
-                answer=await self.generate(identifier,topic,exchange)
-                exchange.append({'role':role.persona.identity['name'],'content':answer})
-                await self.emit('duet',{'turns':list(exchange)})
-                await self.speak(identifier,answer)
-                if index<rounds*2-1:
-                    await asyncio.sleep(gap)
-        return await self.start(operation)
-
     def refresh_listening(self):
         if self.listen_expiry:
             self.listen_expiry.cancel()

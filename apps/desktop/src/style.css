@@ -186,7 +186,14 @@ small, .muted { color: var(--muted); line-height: 1.55; }
 .trained-list li span { margin-right: auto; }
 .trained { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
 .trained > strong { margin-right: auto; }
-.memory-toggle { margin-bottom: 14px; }
+.memory-controls { margin-bottom: 14px; }
+.chat-role { display: flex; align-items: center; gap: 9px; }
+.chat-role select { width: min(180px,48vw); }
+.backup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.backup-actions button, .backup-export { min-height: 34px; padding: 5px 10px; }
+.backup-export { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--field); text-decoration: none; }
+.backup-export:hover { border-color: var(--accent-border); background: var(--inset); }
+.older-messages { display: flex; min-height: 30px; margin: 10px auto 0; padding: 3px 10px; color: var(--accent-label); }
 .conversation { display: flex; flex-direction: column; gap: 10px; min-height: 210px; max-height: 52vh; overflow: auto; margin: 13px 0; }
 .conversation article { align-self: flex-start; background: var(--inset); border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; max-width: 92%; overflow-wrap: anywhere; }
 .conversation article[data-speaker=user] { align-self: flex-end; background: var(--accent-soft); border-color: var(--accent-border); }
