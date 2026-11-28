@@ -47,9 +47,9 @@
 .mg-map-footer svg { color: #c3b1ff; filter: drop-shadow(0 0 5px #a887f3a0); }
 .mg-scene {
   position: relative; min-height: clamp(490px, 65vh, 760px); flex: 1;
-  isolation: isolate; overflow: hidden; cursor: grab; touch-action: pan-y;
+  isolation: isolate; overflow: hidden; cursor: grab; touch-action: none; user-select: none;
 }
-.mg-scene.is-dragging { cursor: grabbing; }
+.mg-scene.is-dragging, .mg-scene.is-dragging .mg-neuron { cursor: grabbing; }
 .mg-scene:focus-visible { outline: 2px solid #c7b7fa; outline-offset: -2px; }
 .mg-canvas, .mg-stars { display: block; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .mg-stars { filter: saturate(1.16); }

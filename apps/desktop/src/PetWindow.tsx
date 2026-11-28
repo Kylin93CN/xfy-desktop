@@ -1,5 +1,6 @@
-import {useEffect,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
+import {emitTo} from "@tauri-apps/api/event";
 import {getCurrentWindow} from "@tauri-apps/api/window";
 import {api} from "./api";
 import {useDesktopConnection} from "./desktopConnection";
@@ -19,10 +20,13 @@ export default function PetWindow({identifier}:{identifier:string}) {
   const [idle,setIdle]=useState("");
   const [paused,setPaused]=useState(false);
   const [menu,setMenu]=useState<{x:number;y:number}|null>(null);
+  const menuElement=useRef<HTMLDivElement>(null);
   const [menuError,setMenuError]=useState('');
+  const [continuous,setContinuous]=useState(false);
   const phase=frame?.phase??"idle";
   useDesktopConnection(({type,payload})=>{
-    if(type==="state"){setRole(payload.roles[0]);setFrame(payload.frames[identifier]);setPaused(payload.paused);refresh(value=>value+1);}
+    if(type==="state"){setRole(payload.roles[0]);setFrame(payload.frames[identifier]);setPaused(payload.paused);setContinuous(payload.active_role===identifier);refresh(value=>value+1);}
+    if(type==="asr.conversation")setContinuous(payload.role_id===identifier);
     if(type==="run"&&!payload.id)setFrame(null);
     if(type==="frame")setFrame(payload);
     if(type==="animations")refresh(value=>value+1);
@@ -36,6 +40,24 @@ export default function PetWindow({identifier}:{identifier:string}) {
   useEffect(()=>{if(phase==="idle"&&role)setIdle(chooseIdle(role.idle_animations)??"");},[phase,role]);
   useEffect(()=>{const lock=()=>setPaused(true),unlock=()=>setPaused(false);window.addEventListener('pet-session-lock',lock);window.addEventListener('pet-session-unlock',unlock);
     return ()=>{window.removeEventListener('pet-session-lock',lock);window.removeEventListener('pet-session-unlock',unlock);};},[]);
+  useEffect(()=>{
+    const dismiss=()=>setMenu(null);
+    window.addEventListener('blur',dismiss);
+    let closed=false,detach:(()=>void)|undefined;
+    if(isTauri())void getCurrentWindow().onFocusChanged(({payload})=>{if(!payload)dismiss();})
+      .then(off=>{if(closed)off();else detach=off;}).catch(()=>{});
+    return ()=>{closed=true;detach?.();window.removeEventListener('blur',dismiss);};
+  },[]);
+  useEffect(()=>{
+    if(!menu)return;
+    const dismiss=(event:PointerEvent)=>{if(!menuElement.current?.contains(event.target as Node))setMenu(null);};
+    document.addEventListener('pointerdown',dismiss,true);
+    return ()=>document.removeEventListener('pointerdown',dismiss,true);
+  },[menu]);
+  function menuAction(action:()=>Promise<unknown>){
+    setMenu(null);
+    void action().catch(error=>setMenuError(String(error)));
+  }
   const wanted=(phase==="idle"&&idle)||role?.animations[phase]||role?.animations.idle;
   const clip=clips.find(item=>item.id===wanted&&item.enabled);
   if(!role||paused||!role.visible)return null;
@@ -44,7 +66,8 @@ export default function PetWindow({identifier}:{identifier:string}) {
     onContextMenu={event=>{
       if(!isTauri())return;
       event.preventDefault();setMenuError('');
-      setMenu({x:Math.max(4,Math.min(event.clientX,window.innerWidth-178)),y:Math.max(4,Math.min(event.clientY,window.innerHeight-60))});
+      void getCurrentWindow().setFocus().catch(()=>{});
+      setMenu({x:Math.max(4,Math.min(event.clientX,window.innerWidth-182)),y:Math.max(4,Math.min(event.clientY,window.innerHeight-132))});
     }} onPointerDown={event=>{
       if(menu){setMenu(null);return;}
       if(event.button===0&&isTauri())void getCurrentWindow().startDragging().catch(()=>{});
@@ -58,10 +81,13 @@ export default function PetWindow({identifier}:{identifier:string}) {
         }}/>:<Fish phase={phase}/>}
     </div>
     <span className="pet-name">{role.name}</span>
-    {menu&&<div className="pet-menu" role="menu" style={{left:menu.x,top:menu.y}} onPointerDown={event=>event.stopPropagation()}>
-      <button role="menuitem" autoFocus onClick={()=>{
-        setMenu(null);void invoke('toggle_desktop_icons').catch(error=>setMenuError(String(error)));
-      }}>显示／隐藏桌面图标</button>
+    {menu&&<div className="pet-menu" role="menu" ref={menuElement} style={{left:menu.x,top:menu.y}} onPointerDown={event=>event.stopPropagation()}>
+      <button role="menuitem" autoFocus onClick={()=>menuAction(()=>continuous?
+        api(`/asr/conversation/${identifier}`,'PUT',{enabled:false}):emitTo('main','pet-start-conversation',identifier))}>
+        {continuous?'结束长对话':'开始长对话'}
+      </button>
+      <button role="menuitem" onClick={()=>menuAction(()=>invoke('toggle_desktop_icons'))}>显示／隐藏桌面图标</button>
+      <button role="menuitem" onClick={()=>menuAction(()=>invoke('exit_desktop'))}>退出</button>
     </div>}
     {menuError&&<div className="pet-menu-error" role="alert">{menuError}</div>}
   </div>;

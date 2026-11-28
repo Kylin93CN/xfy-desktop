@@ -1,6 +1,8 @@
 {
   "permissions": [
     "core:default",
+    "core:window:allow-unminimize",
+    "core:window:allow-set-focus",
     "allow-sync-role-windows",
     "allow-pick-local-path",
     "allow-open-animation-directory",

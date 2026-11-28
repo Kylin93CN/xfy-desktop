@@ -2,6 +2,8 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
@@ -56,3 +58,35 @@ class DesktopApiTests(unittest.TestCase):
                 self.assertEqual([item['name'] for item in view['roles']], ['测试伙伴'])
             self.assertEqual(client.delete('/v1/roles/'+role['id']).status_code, 200)
             self.assertEqual(len(client.get('/v1/state').json()['roles']), 1)
+
+    def test_voice_defaults_and_long_conversation_follow_role(self):
+        with tempfile.TemporaryDirectory() as temporary, TestClient(create_app(data=temporary)) as client:
+            client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+            initial=client.get('/v1/state').json()
+            self.assertNotIn('demo', initial['settings'])
+            self.assertEqual(initial['roles'][0]['voice']['edge_name'], 'zh-CN-XiaoyiNeural')
+            other=client.post('/v1/roles',json={'name':'另一个角色'}).json()
+            self.assertEqual(other['voice']['provider'], 'edge')
+            path='/v1/asr/conversation/'
+            self.assertEqual(client.put(path+'default',json={'enabled':True}).json()['role_id'], 'default')
+            self.assertEqual(client.put(path+other['id'],json={'enabled':True}).json()['role_id'],other['id'])
+            snapshot=client.get('/v1/state').json()
+            self.assertEqual(snapshot['frames']['default']['phase'],'idle')
+            self.assertEqual(snapshot['frames'][other['id']]['phase'],'listening')
+            self.assertIsNone(client.put(path+other['id'],json={'enabled':False}).json()['role_id'])
+
+    def test_persona_skill_returns_a_draft_without_saving(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            provider=app.state.runtime.provider
+            with TestClient(app) as client, patch.object(provider,'key',return_value='configured'), patch.object(
+                    provider,'chat',AsyncMock(return_value=SimpleNamespace(text='耐心回应，回答带一点俏皮。'))) as chat:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                payload={'name':'小肥鱼','brief':'耐心俏皮'}
+                response=client.post('/v1/persona/optimize',json=payload)
+                self.assertEqual(response.json()['persona'],'耐心回应，回答带一点俏皮。')
+                self.assertIn('耐心俏皮',chat.await_args.args[0][-1]['content'])
+                current=client.get('/v1/state').json()['roles'][0]['persona']['identity']['role']
+                self.assertNotEqual(current,response.json()['persona'])
+                self.assertEqual(client.post('/v1/persona/optimize',json={**payload,'brief':'我的密码是一个秘密'}).status_code,400)
+                self.assertEqual(chat.await_count,1)

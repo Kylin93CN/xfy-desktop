@@ -91,17 +91,19 @@ class LocalASR:
             process=self.process;was_ready=self.ready;self.process=None;self.ready=False
             try:
                 if process and process.poll() is None:
-                    if not was_ready:
-                        process.terminate();process.wait(timeout=5);return
-                    try:health=self.health(config)
-                    except (ValueError,httpx.HTTPError):health=None
-                    if health and health.get('instance')==self.instance:
-                        _,url=self.settings(config)
-                        try:httpx.post(url+'/api/service/shutdown',headers=self.headers(),timeout=3,trust_env=False)
-                        except httpx.HTTPError:pass
-                    try:process.wait(timeout=30)
-                    except subprocess.TimeoutExpired:
-                        process.terminate();process.wait(timeout=5)
+                    if was_ready:
+                        try:
+                            health=self.health(config)
+                            if health and health.get('instance')==self.instance:
+                                _,url=self.settings(config)
+                                httpx.post(url+'/api/service/shutdown',headers=self.headers(),timeout=3,trust_env=False).raise_for_status()
+                                process.wait(timeout=8)
+                                return
+                        except (ValueError,httpx.HTTPError,subprocess.TimeoutExpired):
+                            pass
+                    if process.poll() is None:
+                        process.terminate()
+                    process.wait(timeout=5)
             finally:
                 self.instance=None
                 if self.log:self.log.close();self.log=None

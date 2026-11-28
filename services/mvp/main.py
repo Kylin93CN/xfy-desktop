@@ -14,7 +14,8 @@ def main():
     if not 1<=port<=65535:
         raise ValueError('PORT must be between 1 and 65535')
     app=create_app()
-    server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=port,log_level='warning',access_log=False))
+    server=uvicorn.Server(uvicorn.Config(app,host='127.0.0.1',port=port,log_level='warning',access_log=False,
+        timeout_graceful_shutdown=5))
     app.state.shutdown=lambda:setattr(server,'should_exit',True)
 
     def control():

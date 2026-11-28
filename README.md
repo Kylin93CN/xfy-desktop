@@ -8,20 +8,22 @@
 
 1. 在项目根目录运行 `setup.cmd` 安装桌面依赖并构建。
 2. 双击 `start.cmd`。本机控制台默认使用 `http://127.0.0.1:17431/`。
-3. 控制台默认可用离线演示。要启用 DeepSeek，在「设置与日志」填写 API Key，保存后关闭「离线演示」。密钥保存在 Windows 凭据管理器，也可由外部设置 `DEEPSEEK_API_KEY`。
-4. 要启用语音唤醒，运行 `powershell -NoProfile -File scripts/setup-local-asr.ps1` 准备本机 CPU FunASR。已有 FunASR 安装可在「设置与日志」选择包含 `.runtime/asr` 和 `models/funasr` 的目录。也可自行在后端 Python 环境安装 `faster-whisper`，并选择已有 Whisper 模型目录。
+3. 在「设置与日志」保存 DeepSeek API Key，启用对话和人设优化。密钥保存在 Windows 凭据管理器，也可由外部设置 `DEEPSEEK_API_KEY`。
+4. ASR 源码和安装脚本随项目提供。运行 `powershell -NoProfile -File scripts/setup-local-asr.ps1` 安装 CPU FunASR 环境和模型。已有 FunASR 安装可在「设置与日志」选择包含 `.runtime/asr` 和 `models/funasr` 的目录。也可自行在后端 Python 环境安装 `faster-whisper`，并选择已有 Whisper 模型目录。
 
-首次使用麦克风时，在小肥鱼窗口内选择「允许」或「暂不开启」。右键桌宠或按 `Win+Alt+D` 可以切换 Windows 桌面图标的显示。
+首次使用麦克风时，在小肥鱼窗口内选择「允许」或「暂不开启」。右键角色选择「开始长对话」后，可以直接和该角色说话，静默超时或选择「结束长对话」后回到唤醒模式。右键桌宠或按 `Win+Alt+D` 可以切换 Windows 桌面图标的显示。
+
+在「角色与桌面」右上角可以添加角色。写一段简短人设后，点「用 DeepSeek 优化人设」查看扩写结果。采用后可以继续修改，再保存角色。
 
 关闭桌宠控制台即可退出，也可以执行 `service-stop.cmd`。使用已有 Python 运行环境时，可在启动前设置 `PET_PYTHON` 为解释器绝对路径。可选的 `PORT` 环境变量用于更改本机端口。健康检查为 `/health`，`service` 字段为 `xfy-desktop`。`service-start.cmd` 直接运行已构建的桌宠。后端日志位于 `.runtime/backend.log`，角色、动画、记忆和音色建议一同备份 `data/`。
 
 ## 常规动画
 
-每个角色可以单独绑定待机、聆听、思考和说话等动画，也可以给多段待机动画设置权重。在「动画资源」拖入 WebM 或 MP4 即可预览。已有 dsh-pet 动画包可运行 `python scripts/import-dsh-assets.py "已有动画包目录"` 导入，目录应包含 `videos/`。也可指向[固定版本的 dsh-pet-indesktop 源码](https://github.com/MerZlin/dsh-pet-indesktop/tree/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e)。重启后小肥鱼会使用默认映射，并保留已有角色配置。素材在 `data/dsh-pet/`，按上游署名和个人非商业使用说明管理。见[素材署名](apps/desktop/public/pet-assets/upstream-shenshen/ATTRIBUTION.md)。
+每个角色可以单独绑定待机、聆听、思考和说话等动画。从「添加待机动画」搜索选择片段，并给各片段设置播放权重。在「动画资源」可导入 WebM 或 MP4，选中后自动预览。已有 dsh-pet 动画包可运行 `python scripts/import-dsh-assets.py "已有动画包目录"` 导入，目录应包含 `videos/`。也可指向[固定版本的 dsh-pet-indesktop 源码](https://github.com/MerZlin/dsh-pet-indesktop/tree/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e)。重启后小肥鱼会使用默认映射，并保留已有角色配置。素材在 `data/dsh-pet/`，按上游署名和个人非商业使用说明管理。见[素材署名](apps/desktop/public/pet-assets/upstream-shenshen/ATTRIBUTION.md)。
 
 ## 离线语音包
 
-在「语音与模型」点击「导入 ZIP」，选择从网盘下载的完整原始文件。应用校验 ZIP 的 SHA-256，然后在 `data/tts/` 自动解压并显示进度。导入后可以选择引擎并试听。可莉是两个官方配套离线包的默认音色。角色选择「自动」时，优先使用已安装的 Breeze，其次为本机 GPT-SoVITS，最后为 Windows 系统音色。
+角色默认使用在线 Edge TTS 晓伊，也可以在音色列表里更换。要使用离线引擎，在「语音与模型」点击「导入 ZIP」，选择从网盘下载的完整文件。应用校验 ZIP 的 SHA-256，然后在 `data/tts/` 自动解压。安装后可手动启动、关闭并查看当前状态，试听或角色发言需要时也会自动启动。Breeze 和 GPT-SoVITS 共用本机语音运行资源，切换引擎时会关闭上一套。配套离线包的默认音色为可莉。
 
 | 语音包 | 用途 |
 | --- | --- |

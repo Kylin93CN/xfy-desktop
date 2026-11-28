@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use std::{io::Write,path::PathBuf,process::{Child,Command,Stdio},sync::{Arc,Mutex},time::{Duration,Instant}};
 use tauri::{Manager,WebviewUrl,WebviewWindowBuilder};
+use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(windows)] use std::os::windows::process::CommandExt;
 mod service_job;
 mod mvp_files;
@@ -9,6 +10,8 @@ mod microphone;
 
 mod mvp_power;
 mod mvp_scale;
+
+static EXITING: AtomicBool = AtomicBool::new(false);
 
 fn app_webview<'a, M: Manager<tauri::Wry>>(
     manager: &'a M, label: &str, url: WebviewUrl, port: u16,
@@ -133,11 +136,16 @@ async fn sync_role_windows(app:tauri::AppHandle,roles:Vec<serde_json::Value>,hid
     Ok(())
 }
 
+#[tauri::command]
+async fn exit_desktop(app:tauri::AppHandle)->Result<(),String>{
+    app.get_webview_window("main").ok_or("控制台窗口不存在")?.close().map_err(|error|error.to_string())
+}
+
 fn main(){
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             sync_role_windows, mvp_files::pick_local_path, mvp_files::open_animation_directory,
-            desktop_icons::toggle_desktop_icons, microphone::set_mic_permission
+            desktop_icons::toggle_desktop_icons, microphone::set_mic_permission, exit_desktop
         ])
         .setup(|app|{
             let root=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize()?;
@@ -191,7 +199,9 @@ fn main(){
                 tauri::WindowEvent::CloseRequested{api,..}=>{
                     api.prevent_close();
                     if window.label()=="main"{
+                        if EXITING.swap(true,Ordering::AcqRel){return;}
                         let handle=window.app_handle().clone();
+                        for window in handle.webview_windows().values(){let _=window.hide();}
                         std::thread::spawn(move||{
                             stop_service(&handle);
                             lifecycle(&handle,"closing desktop runtime");

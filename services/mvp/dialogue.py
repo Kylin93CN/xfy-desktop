@@ -15,7 +15,6 @@ class Dialogue:
 
     async def generate(self,role_id,utterance,exchange=None,*,recalled_ids=None):
         role=self.role(role_id)
-        if self.settings().demo:return f"我是{role.persona.identity['name']}，我听到了：{utterance[:60]}。这是离线演示回复。"
         if not self.provider.key():raise ValueError('请在「设置与日志」保存 DeepSeek API Key。')
         context={'persona':role.persona.model_dump(),'local_time':time.strftime('%Y-%m-%d %H:%M:%S %z')}
         if role_id=='default' and exchange is None:

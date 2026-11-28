@@ -10,6 +10,7 @@ from services.agent.voice.remote_sovits import lan_tts_url
 from .breeze_tts import breeze_url
 
 ROLE_ANIMATION_STATES = {"idle","listening","thinking","speaking","happy","picked"}
+EdgeVoiceName = Literal['zh-CN-XiaoyiNeural','zh-CN-XiaoxiaoNeural','zh-CN-YunxiNeural','zh-CN-YunjianNeural']
 
 class StrictModel(BaseModel):
     model_config=ConfigDict(extra='forbid',allow_inf_nan=False)
@@ -40,9 +41,9 @@ class BreezeVoice(StrictModel):
 
 class Voice(SovitsSampling):
     enabled:bool=True
-    provider:str=Field(default='auto',pattern=r'^(auto|edge|windows|gpt_sovits|remote_gpt_sovits|breeze)$')
+    provider:str=Field(default='edge',pattern=r'^(auto|edge|windows|gpt_sovits|remote_gpt_sovits|breeze)$')
     breeze:BreezeVoice=Field(default_factory=BreezeVoice)
-    edge_name:str=Field(default='zh-CN-XiaoyiNeural',pattern=r'^zh-CN-(Xiaoyi|Xiaoxiao|Yunxi|Yunjian)Neural$')
+    edge_name:EdgeVoiceName='zh-CN-XiaoyiNeural'
     speed:float=Field(default=1,ge=.5,le=2)
     pitch:int=Field(default=0,ge=-100,le=100)
     root:str=Field(default='',max_length=4096)
@@ -106,7 +107,6 @@ class Role(StrictModel):
 
 class Settings(StrictModel):
     model:str=Field(default='deepseek-flash',min_length=1,max_length=120)
-    demo:bool=False
     asr_backend:str=Field(default='funasr',pattern=r'^(funasr|whisper)$')
     asr_root:str=Field(default='',max_length=4096)
     whisper_path:str=Field(default='',max_length=4096)

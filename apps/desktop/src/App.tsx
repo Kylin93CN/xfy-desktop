@@ -1,7 +1,8 @@
 import {useCallback,useEffect,useRef,useState} from "react";
-import {Bot,ChevronRight,Fish,Film,Mic,MicOff,Orbit,MessagesSquare,Radio,Settings2,Square,Volume2,X} from "lucide-react";
+import {Bot,ChevronRight,Fish,Film,Mic,MicOff,Orbit,MessagesSquare,Plus,Radio,Settings2,Square,Volume2,X} from "lucide-react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
+import {getCurrentWindow} from "@tauri-apps/api/window";
 import {api} from "./api";
 import {useDesktopConnection} from "./desktopConnection";
 import MemoryGraphPanel from "./MemoryGraphPanel";
@@ -84,6 +85,10 @@ export default function App() {
   const [mic,setMic]=useState(()=>localStorage.getItem('xfy-microphone')!=='off');
   const [recording,setRecording]=useState(false);
   const [notice,setNotice]=useState<Notice|null>(null);
+  const addDialog=useRef<HTMLDialogElement>(null);
+  const [newName,setNewName]=useState("");
+  const [newRoleError,setNewRoleError]=useState("");
+  const [adding,setAdding]=useState(false);
   const audio=useRef<HTMLAudioElement|null>(null);
   const report=useCallback((text:string,error=true)=>setNotice({text,error}),[]);
   const microphone=useMicrophoneAccess(report);
@@ -99,6 +104,26 @@ export default function App() {
     void listen<string>('desktop-icons-error',event=>report(event.payload)).then(unlisten=>{if(disposed)unlisten();else off=unlisten;});
     return ()=>{disposed=true;off?.();};
   },[report]);
+  const {allowed,request}=microphone;
+  useEffect(()=>{
+    if(!isTauri())return;
+    let disposed=false,off:(()=>void)|undefined;
+    void listen<string>('pet-start-conversation',async ({payload})=>{
+      try{
+        if(recording)throw new Error('请先结束音色录音。');
+        if(!allowed){
+          const console=getCurrentWindow();
+          await console.unminimize();
+          await console.setFocus();
+        }
+        if(!await request())return;
+        setMic(true);
+        await api('/asr/prepare','POST');
+        await api(`/asr/conversation/${encodeURIComponent(payload)}`,'PUT',{enabled:true});
+      }catch(error){report(String(error));}
+    }).then(unlisten=>{if(disposed)unlisten();else off=unlisten;});
+    return ()=>{disposed=true;off?.();};
+  },[allowed,request,recording,report]);
   const stopSound=useCallback(()=>{if(audio.current){audio.current.pause();audio.current=null;}},[]);
   const play=useCallback((event:AudioEvent)=>{
     stopSound();
@@ -138,6 +163,15 @@ export default function App() {
   const role=state?.roles.find(item=>item.id===selected)??state?.roles[0];
   const clips=useClips(role?.id??"",clipRevision,report);
   const page=sections.find(item=>item.id===section)!;
+  async function addRole(){
+    if(adding||!newName.trim())return;
+    setAdding(true);setNewRoleError('');
+    try{
+      const added=await api<Role>('/roles','POST',{name:newName.trim()});
+      setSelected(added.id);addDialog.current?.close();
+    }catch(error){setNewRoleError((error as Error).message);}
+    finally{setAdding(false);}
+  }
   return <div className="mvp-shell">
     <header className="top-bar">
       <div className="brand"><span><img src="/app-icon.png" width={34} height={34} alt=""/></span><div><strong>小肥鱼</strong><small>桌面伙伴</small></div></div>
@@ -165,7 +199,10 @@ export default function App() {
         </div>
       </aside>
       <main className="mvp-main">
-        <div className="page-heading"><h1>{page.title}</h1><p>{page.description}</p></div>
+        <div className="page-heading"><div><h1>{page.title}</h1><p>{page.description}</p></div>
+          {section==='roles'&&state&&<button className="primary" disabled={state.roles.length>=8} onClick={()=>{
+            setNewName('');setNewRoleError('');addDialog.current?.showModal();
+          }}><Plus size={16}/>新增角色</button>}</div>
         {notice&&<aside className="notice" role={notice.error?'alert':'status'} data-error={notice.error}><span>{notice.text}</span>
           <button aria-label="关闭提示" onClick={()=>setNotice(null)}><X size={16}/></button></aside>}
         {!state||!role?<section className="card empty"><Radio size={20}/>正在连接本机服务…</section>:<>
@@ -174,7 +211,7 @@ export default function App() {
           {section==='chat'&&<Conversation key={role.id} role={role} state={state} revision={chatRevision} duet={duet} report={report}/>}
           {section==='memory'&&<><label className="switch memory-toggle"><input type="checkbox" checked={state.auto_memory} onChange={event=>
             void api('/memory/automatic','PUT',{enabled:event.target.checked}).catch(error=>report(error.message))}/>自动提取长期记忆</label><MemoryGraphPanel revision={memoryRevision}/></>}
-          {section==='voice'&&<VoiceCenter role={role} requestMicrophone={microphone.request} onRecording={setRecording} report={report} onApply={async id=>{
+          {section==='voice'&&<VoiceCenter key={role.id} role={role} requestMicrophone={microphone.request} onRecording={setRecording} report={report} onApply={async id=>{
             await api('/roles','PUT',{...role,voice:{...role.voice,provider:'gpt_sovits',custom_id:id}});
             report('已将训练音色应用到当前角色。',false);
           }}/>}
@@ -186,6 +223,15 @@ export default function App() {
         </>}
       </main>
     </div>
+    <dialog ref={addDialog} className="permission-dialog" aria-labelledby="new-role-title">
+      <form className="stack" onSubmit={event=>{event.preventDefault();void addRole();}}>
+        <h2 id="new-role-title">新增角色</h2>
+        <label>角色名字<input autoFocus required maxLength={80} value={newName} onChange={event=>setNewName(event.target.value)}/></label>
+        {newRoleError&&<div className="problem" role="alert">{newRoleError}</div>}
+        <div className="actions"><button type="button" onClick={()=>addDialog.current?.close()}>取消</button>
+          <button className="primary" disabled={adding||!newName.trim()}>{adding?'正在新增':'添加角色'}</button></div>
+      </form>
+    </dialog>
     <MicrophoneDialog open={microphone.asking} answer={microphone.answer}/>
   </div>;
 }

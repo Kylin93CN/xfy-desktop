@@ -105,12 +105,15 @@ export default function MemoryNebula({hubs,nodes,active,recall,selected,onSelect
   const scene=useRef<HTMLDivElement>(null);
   const background=useRef<HTMLCanvasElement>(null);
   const network=useRef<HTMLCanvasElement>(null);
-  const drag=useRef<{id:number;x:number;y:number}|null>(null);
+  const drag=useRef<{id:number;x:number;y:number;moving:boolean;target:Element}|null>(null);
+  const suppressClick=useRef(false);
+  const movement=useRef({x:0,y:0,frame:0});
   const [view,setView]=useState(homeView);
   const [dragging,setDragging]=useState(false);
   const [size,setSize]=useState({width:0,height:0});
   const project=useMemo(()=>projector(view),[view]);
   const routes=useMemo(()=>routesFor(hubs,nodes,active),[hubs,nodes,active]);
+  useEffect(()=>()=>cancelAnimationFrame(movement.current.frame),[]);
 
   useEffect(()=>{
     if(background.current) paintStarfield(background.current);
@@ -147,19 +150,35 @@ export default function MemoryNebula({hubs,nodes,active,recall,selected,onSelect
   },[size,project,routes,hubs,active,recall]);
 
   function rotate(x:number,y:number) {
-    setView(value=>({...value,yaw:value.yaw+x,pitch:Math.max(-1.13,Math.min(1.13,value.pitch+y))}));
+    setView(value=>({...value,yaw:(value.yaw+x)%fullTurn,pitch:(value.pitch+y)%fullTurn}));
   }
   function begin(event:PointerEvent<HTMLDivElement>) {
-    if(event.button!==0 || (event.target as HTMLElement).closest("button")) return;
-    drag.current={id:event.pointerId,x:event.clientX,y:event.clientY};
-    event.currentTarget.setPointerCapture(event.pointerId);
-    setDragging(true);
+    const target=event.target as Element;
+    if(event.button!==0 || target.closest('.mg-nav'))return;
+    if(drag.current?.target.hasPointerCapture(drag.current.id))return;
+    suppressClick.current=false;
+    setDragging(false);
+    const capture=target.closest('.mg-neuron')??event.currentTarget;
+    drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,moving:false,target:capture};
+    capture.setPointerCapture(event.pointerId);
   }
   function move(event:PointerEvent<HTMLDivElement>) {
     const last=drag.current;
-    if(!last || last.id!==event.pointerId) return;
-    rotate((event.clientX-last.x)/155,(event.clientY-last.y)/155);
-    drag.current={id:last.id,x:event.clientX,y:event.clientY};
+    if(!last || last.id!==event.pointerId)return;
+    const dx=event.clientX-last.x,dy=event.clientY-last.y;
+    if(!last.moving){
+      if(Math.hypot(dx,dy)<4)return;
+      last.moving=true;
+      suppressClick.current=true;
+      setDragging(true);
+    }
+    last.x=event.clientX;last.y=event.clientY;
+    const delta=movement.current;
+    delta.x+=dx/155;delta.y+=dy/155;
+    if(!delta.frame)delta.frame=requestAnimationFrame(()=>{
+      rotate(delta.x,delta.y);
+      delta.x=0;delta.y=0;delta.frame=0;
+    });
   }
   function end(event:PointerEvent<HTMLDivElement>) {
     if(drag.current?.id===event.pointerId){drag.current=null;setDragging(false);}
@@ -181,7 +200,9 @@ export default function MemoryNebula({hubs,nodes,active,recall,selected,onSelect
     <div className="mg-core" style={position(project(origin),"#d6ceff")} aria-hidden="true"/>
     {hubs.map(hub=><span key={hub.type} className="mg-hub" style={position(project(hub.point),hub.color)}><i/>{hub.name}</span>)}
     {nodes.map(node=><button key={node.id} type="button" aria-label={`查看记忆：${node.label}`} aria-pressed={selected===node.id}
-      title={node.label} style={position(project(node.point),node.hub.color)} onClick={()=>onSelect(node.id)}
+      title={node.label} style={position(project(node.point),node.hub.color)} onClick={event=>{
+        if(!event.detail||!suppressClick.current)onSelect(node.id);
+      }}
       className={"mg-neuron"+(active.has(node.id)?" is-recalled":"")+(selected===node.id?" is-selected":"")}><span/></button>)}
     {children}
     <div className="mg-nav" role="group" aria-label="星云视角">

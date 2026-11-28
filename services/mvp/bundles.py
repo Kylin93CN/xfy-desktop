@@ -179,32 +179,43 @@ class PortableVoices:
         return path
 
     def status(self):
+        owner=self.owner if self.process and self.process.returncode is None else None
+        running=owner['engine'] if owner and owner.get('instance') and not owner.get('stopping') else None
+        state='stopping' if owner and owner.get('stopping') else 'running' if running else 'starting'
         return {'engines': {engine: {'name': NAMES[engine], 'training': value['training'],
-                                     'sha256': value['sha256'], 'voice': '可莉'}
+                                     'sha256': value['sha256'], 'voice': '可莉',
+                                     'state':state if owner and owner['engine']==engine else 'stopped'}
                             for engine, value in self.installed().items()},
-                'voices': self.custom_voices(), 'running': self.owner['engine'] if self.owner else None}
+                'voices': self.custom_voices(), 'running': running}
 
     async def stop(self):
         process, owner = self.process, self.owner
-        self.process = None
-        self.owner = None
         if not process or process.returncode is not None:
+            self.process=None
+            self.owner=None
             return
-        record = read_json(owner['path']/'.runtime/service-manager.json', {})
-        if record.get('port') == owner['port'] and record.get('instance') == owner.get('instance'):
-            try:
-                await self.client.post(owner['url'] + '/api/service/shutdown', headers={
-                    'X-Service-Control-Token': record['token']}, timeout=8)
-                await asyncio.wait_for(process.wait(), 12)
-                return
-            except (httpx.HTTPError, TimeoutError, KeyError):
-                pass
-        if process.returncode is None:
-            try:
-                process.kill()
-            except ProcessLookupError:
-                pass
-        await process.wait()
+        owner['stopping']=True
+        try:
+            record = read_json(owner['path']/'.runtime/service-manager.json', {})
+            if record.get('port') == owner['port'] and record.get('instance') == owner.get('instance'):
+                try:
+                    await self.client.post(owner['url'] + '/api/service/shutdown', headers={
+                        'X-Service-Control-Token': record['token']}, timeout=8)
+                    await asyncio.wait_for(process.wait(), 12)
+                    return
+                except (httpx.HTTPError, TimeoutError, KeyError):
+                    pass
+            if process.returncode is None:
+                try:
+                    process.kill()
+                except ProcessLookupError:
+                    pass
+            await process.wait()
+        finally:
+            owner.pop('stopping',None)
+            if process.returncode is not None:
+                self.process=None
+                self.owner=None
 
     async def start(self, engine, voice=None):
         spec = self.installed().get(engine)

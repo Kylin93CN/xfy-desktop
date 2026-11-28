@@ -16,7 +16,8 @@ from services.agent.animations import MAX_UPLOAD
 from services.agent.providers.base import credential_get, credential_set
 from services.agent.memory.service import TYPES
 from .memory_graph import memory_graph
-from .models import Role, Settings, StrictModel
+from .models import EdgeVoiceName, Role, Settings, StrictModel
+from .persona_skill import optimize_persona
 from .runtime import Runtime
 from .voice_jobs import MAX_RECORDING
 
@@ -27,7 +28,11 @@ ROOT = Path(__file__).resolve().parents[2]
 class Text(StrictModel):
     role_id: str = 'default'
     text: str = Field(min_length=1,max_length=800)
+
+
+class VoicePreview(Text):
     engine: Literal['auto','windows','edge','breeze','gpt_sovits','remote_gpt_sovits'] | None = None
+    edge_name: EdgeVoiceName | None = None
 
 
 class Duet(StrictModel):
@@ -78,6 +83,10 @@ class ApiKey(StrictModel):
 
 class RoleName(StrictModel):
     name: str = Field(min_length=1,max_length=80)
+
+
+class PersonaBrief(RoleName):
+    brief: str = Field(min_length=1,max_length=1200)
 
 
 def create_app(root=ROOT, data=None):
@@ -154,6 +163,8 @@ def create_app(root=ROOT, data=None):
                             payload=runtime.snapshot(role_id)
                         except ValueError:
                             break
+                    elif kind=='asr.conversation':
+                        payload={'role_id':role_id if payload.get('role_id')==role_id else None}
                     elif kind not in {'frame','animations','run'} or (
                             kind!='run' and payload.get('role_id')!=role_id):
                         continue
@@ -188,6 +199,10 @@ def create_app(root=ROOT, data=None):
     async def delete_role(identifier:str):
         await runtime.delete_role(identifier)
         return {'ok':True}
+
+    @app.post('/v1/persona/optimize')
+    async def optimize(body:PersonaBrief):
+        return {'persona':await optimize_persona(runtime.provider,body.name,body.brief)}
 
     @app.put('/v1/settings')
     async def settings(body:Settings):
@@ -249,6 +264,14 @@ def create_app(root=ROOT, data=None):
         await runtime.end_listening()
         await asyncio.to_thread(runtime.asr.close)
         return {'ok':True}
+
+    @app.put('/v1/asr/conversation/{role_id}')
+    async def continuous_conversation(role_id:str,body:Enabled):
+        if body.enabled:
+            await runtime.begin_listening(role_id)
+        elif runtime.active_role==role_id:
+            await runtime.end_listening()
+        return {'role_id':runtime.active_role}
 
     @app.post('/v1/asr')
     async def recognize(request:Request):
@@ -363,6 +386,19 @@ def create_app(root=ROOT, data=None):
     async def tts_status():
         return runtime.voice_jobs.status()
 
+    @app.put('/v1/tts/services/{engine}')
+    async def tts_service(engine:Literal['breeze','sovits'],body:Enabled):
+        if runtime.voice_jobs.running:
+            raise ValueError('请先等待语音导入或训练完成。')
+        async with runtime.portable.lock:
+            if runtime.voice_jobs.running:
+                raise ValueError('请先等待语音导入或训练完成。')
+            if body.enabled:
+                await runtime.portable.start(engine)
+            elif runtime.portable.owner and runtime.portable.owner['engine']==engine:
+                await runtime.portable.stop()
+        return runtime.voice_jobs.status()
+
     @app.post('/v1/tts/import')
     async def tts_import(body:LocalPath):
         return runtime.voice_jobs.import_zip(body.path)
@@ -373,10 +409,10 @@ def create_app(root=ROOT, data=None):
         return {'ok':True}
 
     @app.post('/v1/tts/preview')
-    async def tts_preview(body:Text):
+    async def tts_preview(body:VoicePreview):
         if not body.text.strip():
             raise ValueError('请输入试听台词。')
-        result=await runtime.speech(runtime.role(body.role_id),body.text.strip(),body.engine)
+        result=await runtime.speech(runtime.role(body.role_id),body.text.strip(),body.engine,body.edge_name)
         return Response(result.audio,media_type=result.mime_type)
 
     @app.post('/v1/tts/train')

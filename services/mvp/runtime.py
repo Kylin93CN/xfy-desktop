@@ -59,6 +59,13 @@ class Runtime(Dialogue):
         self.listen_expiry = None
         if not self.db.get('roles'):
             self.db.set('roles', [Role(id='default', wake_words=['小肥鱼','小鱼']).model_dump()])
+        if not self.db.get('edge_default_migrated'):
+            roles=self.roles()
+            for role in roles:
+                if role.voice.provider=='auto':
+                    role.voice.provider='edge'
+            self.db.set('roles',[role.model_dump() for role in roles])
+            self.db.set('edge_default_migrated',True)
         self.install_default_animations()
         self.apply_settings(self.settings())
 
@@ -77,7 +84,9 @@ class Runtime(Dialogue):
         self.db.set('dsh_default_animations',True)
 
     def settings(self):
-        return Settings.model_validate(self.db.get('settings', {'demo':True}))
+        stored=self.db.get('settings', {})
+        stored.pop('demo',None)
+        return Settings.model_validate(stored)
 
     def apply_settings(self, settings):
         self.db.set('settings', settings.model_dump())
@@ -133,6 +142,8 @@ class Runtime(Dialogue):
             raise ValueError('自定义音色不可用。')
         await self.stop()
         self.set_roles([role if item.id==role.id else item for item in values] if current else [*values,role])
+        if not role.visible and self.active_role==role.id:
+            await self.end_listening()
         await self.emit('state',self.snapshot())
         return role
 
@@ -181,13 +192,14 @@ class Runtime(Dialogue):
 
     def snapshot(self, role_id=None):
         common = {'roles':[item.model_dump() for item in self.roles()], 'paused':self.paused,
-                  'frames':self.frames, 'run_id':self.run_id}
+                  'frames':self.frames, 'run_id':self.run_id, 'active_role':self.active_role}
         if role_id:
             role = self.role(role_id)
             return {'roles':[{'id':role.id,'name':role.persona.identity['name'],'visible':role.visible,
                               'animations':role.animations,'idle_animations':[item.model_dump() for item in role.idle_animations],
                               'animation_scale':role.animation_scale,'audio':role.audio}],
-                    'paused':self.paused,'frames':{role_id:self.frames.get(role_id)},'run_id':self.run_id}
+                    'paused':self.paused,'frames':{role_id:self.frames.get(role_id)},'run_id':self.run_id,
+                    'active_role':role_id if self.active_role==role_id else None}
         return {**common,'settings':self.settings().model_dump(),'asr_history':self.asr_history,
                 'notices':self.notices,'key_configured':bool(self.provider.key()),'auto_memory':self.db.get('auto_memory',True)}
 
@@ -207,7 +219,7 @@ class Runtime(Dialogue):
         self.frames={**self.frames,role_id:content}
         await self.emit('frame',content)
 
-    async def speech(self, role, text, override=None):
+    async def speech(self, role, text, override=None, edge_name=None):
         voice = role.voice
         provider = override or voice.provider
         if provider=='auto':
@@ -216,7 +228,10 @@ class Runtime(Dialogue):
         if provider=='windows':
             return await WindowsTTS().synthesize(text,voice.options())
         if provider=='edge':
-            return await EdgeTTS().synthesize(text,voice.options())
+            options=voice.options()
+            if edge_name:
+                options['name']=edge_name
+            return await EdgeTTS().synthesize(text,options)
         if self.voice_jobs.running and self.voice_jobs.current.get('kind')=='train':
             raise ValueError('训练正在使用本机语音引擎，请稍后试听。')
         async with self.portable.lock:
@@ -288,6 +303,7 @@ class Runtime(Dialogue):
                 await self.emit('run',{'id':None})
                 if self.active_role and not self.paused:
                     self.refresh_listening()
+                    await self.frame(self.active_role,'listening')
         self.task=asyncio.create_task(execute())
         return {'run_id':run}
 
@@ -304,8 +320,7 @@ class Runtime(Dialogue):
             self.append(identifier,'assistant',answer)
             if identifier=='default':
                 self.memory.extract('primary',text,'desktop',source_ref=source)
-                if not self.settings().demo:
-                    self.memory_recall={'ids':recalled,'time':now(),'run_id':self.run_id}
+                self.memory_recall={'ids':recalled,'time':now(),'run_id':self.run_id}
                 await self.emit('memory.updated',{'role_id':identifier})
             await self.emit('message',{'role_id':identifier,'text':answer})
             await self.speak(identifier,answer)
@@ -354,6 +369,20 @@ class Runtime(Dialogue):
         old,self.active_role=self.active_role,None
         if old and self.frames.get(old,{}).get('phase')=='listening':
             await self.frame(old,'idle')
+        if old:
+            await self.emit('asr.conversation',{'role_id':None})
+
+    async def begin_listening(self, identifier):
+        if self.paused or not self.role(identifier).visible:
+            raise ValueError('请先显示角色并解除暂停。')
+        changed=self.active_role!=identifier
+        if changed:
+            await self.end_listening()
+            self.active_role=identifier
+            await self.emit('asr.conversation',{'role_id':identifier})
+        self.refresh_listening()
+        if not self.run_id:
+            await self.frame(identifier,'listening')
 
     async def recognize(self,samples):
         if self.paused or self.run_id or self.voice_jobs.running:
@@ -369,10 +398,8 @@ class Runtime(Dialogue):
         matches=sorted(((len(keyword(word)),role.id,word) for role in self.roles() if role.visible
                        for word in role.wake_words if keyword(word) in keyword(text)), reverse=True)
         if matches:
-            _,self.active_role,word=matches[0]
-            previous = [item for item in self.frames.values() if item['phase']=='listening' and item['role_id']!=self.active_role]
-            for item in previous:
-                await self.frame(item['role_id'],'idle')
+            _,identifier,word=matches[0]
+            await self.begin_listening(identifier)
             text=strip_wake(text,word)
         elif time.monotonic()>self.active_until:
             await self.end_listening()
@@ -380,8 +407,6 @@ class Runtime(Dialogue):
             self.refresh_listening()
             if text:
                 await self.chat(self.active_role,text)
-            else:
-                await self.frame(self.active_role,'listening')
         return {'text':text,'listening':bool(self.active_role)}
 
     async def set_paused(self, value):
