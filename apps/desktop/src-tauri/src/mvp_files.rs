@@ -98,14 +98,15 @@ pub async fn pick_local_path(app:tauri::AppHandle,kind:String)->Result<Option<St
     #[cfg(windows)] {
         use tauri::Manager;
         let owner=app.get_webview_window("main").ok_or("控制台未打开")?.hwnd().map_err(|e|e.to_string())?.0 as usize;
-        tauri::async_runtime::spawn_blocking(move||pick(owner,filter)).await.map_err(|_|"文件选择窗口未能完成".to_string())?
+        let voice_zip=kind=="zip";
+        tauri::async_runtime::spawn_blocking(move||pick(owner,filter,voice_zip)).await.map_err(|_|"文件选择窗口未能完成".to_string())?
     }
     #[cfg(not(windows))] {let _=(app,filter);Err("文件选择仅支持 Windows".into())}
 }
 
 #[cfg(windows)]
-fn pick(owner:usize,filter:Option<&str>)->Result<Option<String>,String>{
-    use windows_sys::Win32::{System::Com::{CoInitializeEx,CoUninitialize,CoTaskMemFree,COINIT_APARTMENTTHREADED},UI::{Controls::Dialogs::{OPENFILENAMEW,GetOpenFileNameW,CommDlgExtendedError,OFN_EXPLORER,OFN_FILEMUSTEXIST,OFN_NOCHANGEDIR,OFN_PATHMUSTEXIST},Shell::{BROWSEINFOW,SHBrowseForFolderW,SHGetPathFromIDListEx,BIF_NEWDIALOGSTYLE,BIF_RETURNONLYFSDIRS}}};
+fn pick(owner:usize,filter:Option<&str>,voice_zip:bool)->Result<Option<String>,String>{
+    use windows_sys::Win32::{System::Com::{CoInitializeEx,CoUninitialize,CoTaskMemFree,COINIT_APARTMENTTHREADED},UI::{Controls::Dialogs::{OPENFILENAMEW,GetOpenFileNameW,CommDlgExtendedError,OFN_EXPLORER,OFN_FILEMUSTEXIST,OFN_NOCHANGEDIR,OFN_PATHMUSTEXIST},Shell::{BROWSEINFOW,SHBrowseForFolderW,SHGetPathFromIDListEx,SHGetKnownFolderPath,FOLDERID_Downloads,BIF_NEWDIALOGSTYLE,BIF_RETURNONLYFSDIRS}}};
     let mut path=vec![0u16;32768];
     unsafe {
         if let Some(filter)=filter {
@@ -114,9 +115,18 @@ fn pick(owner:usize,filter:Option<&str>)->Result<Option<String>,String>{
             dialog.lStructSize=std::mem::size_of_val(&dialog) as u32;
             dialog.hwndOwner=owner as _;dialog.lpstrFilter=filter.as_ptr();dialog.lpstrFile=path.as_mut_ptr();dialog.nMaxFile=path.len() as u32;
             dialog.Flags=OFN_EXPLORER|OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST|OFN_NOCHANGEDIR;
-            if GetOpenFileNameW(&mut dialog)==0 {
-                return if CommDlgExtendedError()==0 {Ok(None)} else {Err("文件选择窗口未能打开".into())};
+            let mut downloads=std::ptr::null_mut();
+            let title:Vec<u16>="选择下载好的语音包 ZIP\0".encode_utf16().collect();
+            if voice_zip {
+                dialog.lpstrTitle=title.as_ptr();
+                if SHGetKnownFolderPath(&FOLDERID_Downloads,0,std::ptr::null_mut(),&mut downloads)>=0 {
+                    dialog.lpstrInitialDir=downloads;
+                }
             }
+            let selected=GetOpenFileNameW(&mut dialog)!=0;
+            let error=if selected {0} else {CommDlgExtendedError()};
+            if !downloads.is_null(){CoTaskMemFree(downloads as _);}
+            if !selected{return if error==0 {Ok(None)} else {Err("文件选择窗口未能打开".into())};}
         }else{
             if CoInitializeEx(std::ptr::null(),COINIT_APARTMENTTHREADED as u32)<0{return Err("目录选择窗口未能初始化".into());}
             let mut display=[0u16;260];

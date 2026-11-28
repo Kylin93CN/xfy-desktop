@@ -47,6 +47,10 @@ class LocalPath(StrictModel):
     path: str = Field(min_length=1,max_length=4096)
 
 
+class VoiceZip(LocalPath):
+    engine: Literal['breeze', 'sovits', 'funasr'] | None = None
+
+
 class LocalClip(LocalPath):
     role_id: str = 'default'
     category: str = Field(default='ungrouped',max_length=100)
@@ -493,8 +497,8 @@ def create_app(root=ROOT, data=None):
         return {**runtime.voice_jobs.status(), 'backup':backup}
 
     @app.post('/v1/tts/import')
-    async def tts_import(body:LocalPath):
-        return runtime.voice_jobs.import_zip(body.path)
+    async def tts_import(body: VoiceZip):
+        return runtime.voice_jobs.import_zip(body.path, body.engine)
 
     @app.post('/v1/tts/cancel')
     async def tts_cancel():

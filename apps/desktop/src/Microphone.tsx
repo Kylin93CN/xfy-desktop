@@ -1,9 +1,10 @@
 import {useEffect,useRef,useState} from "react";
+import {ChevronRight} from "lucide-react";
 import {api} from "./api";
 import type {Settings} from "./types";
 import worklet from "./voice-capture.worklet.js?url&no-inline";
 
-export default function Microphone({enabled,installed,busy,settings,awake,report}:{enabled:boolean;installed:boolean;busy:boolean;settings:Settings;awake?:string;report:(message:string)=>void}) {
+export default function Microphone({enabled,installed,busy,settings,awake,report,onInstall}:{enabled:boolean;installed:boolean;busy:boolean;settings:Settings;awake?:string;report:(message:string)=>void;onInstall:()=>void}) {
   const now=useRef({busy,settings,report});now.current={busy,settings,report};
   const meter=useRef<HTMLSpanElement>(null);
   const [phase,setPhase]=useState("关闭");
@@ -72,8 +73,11 @@ export default function Microphone({enabled,installed,busy,settings,awake,report
     void start();
     return ()=>{closed=true;clearMeter();stream?.getTracks().forEach(track=>track.stop());if(context?.state!=="closed")void context?.close().catch(()=>{});};
   },[enabled,installed]);
+  const bars=<span className="mic-wave" aria-hidden="true" ref={meter}>{Array.from({length:7},(_,index)=><i key={index}/>)}</span>;
+  if(!installed)return <button className="status-chip asr-install" type="button" onClick={onInstall} title="前往安装 FunASR"
+    aria-label="FunASR 未安装，前往安装">{bars}<span>FunASR 未安装</span><ChevronRight size={13} aria-hidden="true"/></button>;
   return <span className="status-chip" data-active={enabled&&phase!=="未就绪"} title="麦克风输入声量">
-    <span className="mic-wave" aria-hidden="true" ref={meter}>{Array.from({length:7},(_,index)=><i key={index}/>)}</span>
+    {bars}
     <span>{enabled&&awake?`已唤醒 · ${awake}`:phase}</span>
   </span>;
 }

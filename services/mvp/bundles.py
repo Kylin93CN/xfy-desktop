@@ -147,27 +147,33 @@ def archive_voice_packages(data):
     return str(folder.relative_to(data)) if moved else None
 
 
-def install_archive(path, store, update, cancelled, catalog=None, *, asr_store=None, warn=lambda _: None):
+def install_archive(path, store, update, cancelled, catalog=None, *, asr_store=None, warn=lambda _: None,
+                    expected_engine=None):
     path = local_file(path, '.zip')
     catalog = read_json(CATALOG, {}) if catalog is None else catalog
     size = path.stat().st_size
     if not size:
         raise ValueError('ZIP 为空，请检查下载是否完整。')
-    digest = hashlib.sha256()
-    total = 0
     with path.open('rb') as source:
-        for block in iter(lambda: source.read(IO_UNIT), b''):
-            if cancelled():
-                raise CancelledImport('已取消导入。')
-            digest.update(block)
-            total += len(block)
-            update('校验 ZIP', total * 35 // size)
-        fingerprint = digest.hexdigest()
         try:
             with ZipFile(source) as bundle:
+                layout = identify_voice_bundle(bundle, catalog, size) if expected_engine else None
+                if layout and layout['engine'] != expected_engine:
+                    name = NAMES.get(layout['engine'], 'FunASR')
+                    raise ValueError(f'这是 {name} 的 ZIP，请在 {name} 卡片导入。')
+                source.seek(0)
+                digest = hashlib.sha256()
+                total = 0
+                for block in iter(lambda: source.read(IO_UNIT), b''):
+                    if cancelled():
+                        raise CancelledImport('已取消导入。')
+                    digest.update(block)
+                    total += len(block)
+                    update('校验 SHA-256', total * 35 // size)
+                fingerprint = digest.hexdigest()
                 spec = catalog.get(fingerprint)
                 if spec is None:
-                    spec = identify_voice_bundle(bundle, catalog, size)
+                    spec = layout or identify_voice_bundle(bundle, catalog, size)
                     warn('SHA-256 与发布记录不一致。导入继续，完成后可手动启用。')
                 engine = spec['engine']
                 if engine == 'funasr':

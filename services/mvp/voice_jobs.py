@@ -112,10 +112,10 @@ class VoiceJobs:
                     self.voices.activate(engine, digest)
         return self.status()
 
-    def start(self, kind, operation):
+    def start(self, kind, operation, **details):
         if self.running or self.changing_packages:
             raise ValueError('另一个语音任务正在运行。')
-        self.current = {'id':uuid4().hex, 'kind':kind, 'state':'running', 'phase':'准备中', 'progress':0}
+        self.current = {'id':uuid4().hex, 'kind':kind, 'state':'running', 'phase':'准备中', 'progress':0, **details}
         self.cancelled.clear()
 
         async def execute():
@@ -137,13 +137,14 @@ class VoiceJobs:
         if self.cancelled.is_set():
             raise CancelledImport('已取消。')
 
-    def import_zip(self, path):
+    def import_zip(self, path, expected_engine=None):
         def warn(message):
             self.current = {**self.current, 'warning':message}
 
         async def perform():
             engine, fingerprint, spec = await asyncio.to_thread(install_archive, path, self.voices.data,
-                self.update, self.cancelled.is_set, asr_store=self.runtime.asr_store, warn=warn)
+                self.update, self.cancelled.is_set, asr_store=self.runtime.asr_store, warn=warn,
+                expected_engine=expected_engine)
             self.check()
             if spec.get('sha256_mismatch'):
                 return {'engine':engine, 'sha256':fingerprint, 'awaiting_activation':True}
@@ -157,7 +158,7 @@ class VoiceJobs:
                 await self.voices.stop()
                 self.voices.activate(engine, fingerprint)
             return {'engine':engine, 'training':spec['training']}
-        return self.start('import', perform)
+        return self.start('import', perform, engine=expected_engine)
 
     async def terminate_training(self):
         worker = self.worker

@@ -269,7 +269,7 @@ export function Preferences({state,report,openVoice}:{state:Snapshot;report:Repo
         </div>
       </div><button type="button" className="secondary" disabled={!configured||balanceLoading} onClick={()=>refreshBalance(value=>value+1)}><RefreshCw size={15}/>刷新余额</button></div>
     </section>
-    <section className="panel"><div className="section-head"><h2>本地语音识别</h2><button className="secondary" onClick={openVoice}>前往导入</button></div>
+    <section className="panel"><div className="section-head"><h2>本地语音识别</h2><button className="secondary" onClick={openVoice}>{state.asr_installed?'管理 FunASR':'前往安装 FunASR'}</button></div>
       <p><strong>FunASR · SeACo-Paraformer</strong> · {state.asr_installed?'已安装':'未安装'}</p>
       <p className="muted">导入 ZIP 后，在本机进行人声检测和转写。</p>
       <label>识别热词<CommaListInput value={value.asr_hotwords} onChange={asr_hotwords=>update({asr_hotwords})}/></label>

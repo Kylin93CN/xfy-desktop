@@ -18,6 +18,25 @@ from services.mvp.models import Settings, Voice
 
 
 class OfflineImportTests(unittest.TestCase):
+    def test_import_card_rejects_a_different_engine_before_hashing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            path=root/'breeze.zip'
+            with ZipFile(path,'w') as archive:
+                for name in TTS_FILES:
+                    archive.writestr(f'offline/{name}','fixture')
+            digest=hashlib.sha256(path.read_bytes()).hexdigest()
+            catalog={digest:{'engine':'breeze','root':'offline','bytes':path.stat().st_size,'training':False}}
+            progress=[]
+            with self.assertRaisesRegex(ValueError,'Breeze TTS 2 卡片导入'):
+                install_archive(path,root/'tts',lambda *args:progress.append(args),lambda:False,catalog,
+                                expected_engine='funasr')
+            self.assertEqual(progress,[])
+            self.assertFalse((root/'tts').exists())
+            engine, fingerprint, _=install_archive(path,root/'tts',lambda *_:None,lambda:False,catalog,
+                                                    expected_engine='breeze')
+            self.assertEqual((engine,fingerprint),('breeze',digest))
+
     def test_funasr_archive_is_imported_into_the_asr_store(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)

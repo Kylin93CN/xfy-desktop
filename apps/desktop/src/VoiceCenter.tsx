@@ -2,9 +2,9 @@ import {useEffect,useRef,useState} from "react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {Download,FileArchive,Mic,Play,Square} from "lucide-react";
 import {api} from "./api";
-import {edgeVoices,voiceEngines,type Role,type VoiceEngine,type VoiceStatus} from "./types";
+import {edgeVoices,voiceEngines,type OfflineEngine,type Role,type VoiceEngine,type VoiceStatus} from "./types";
 
-const engineNames={breeze:"Breeze TTS 2",sovits:"GPT-SoVITS V2"};
+const engineNames={breeze:"Breeze TTS 2",sovits:"GPT-SoVITS V2",funasr:"FunASR"};
 const initial:VoiceStatus={engines:{},voices:[],job:null,running:null,asr_installed:false,packages:[]};
 const engineState={stopped:'已关闭',starting:'正在启动',running:'运行中',stopping:'正在关闭'};
 
@@ -23,7 +23,6 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
   const [resetError,setResetError]=useState('');
   const available=status.job?.state!=="running";
   const packages=status.packages??[];
-  const hasDownloads=packages.some(item=>item.quark_url);
   const trainReady=Boolean(status.engines.breeze&&status.engines.sovits?.training);
   const latest=status.job?.kind==="train"&&status.job.state==="done"?status.job.result?.id:undefined;
   const refresh=()=>api<VoiceStatus>('/tts/status').then(setStatus);
@@ -42,13 +41,13 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
   },[onRecording]);
   useEffect(()=>{if(preview)void player.current?.play().catch(()=>{});},[preview]);
 
-  async function importPackage(){
+  async function importPackage(engine:OfflineEngine){
     setWorking(true);
     try{
       if(!isTauri())throw new Error('请在桌面窗口选择已下载的 ZIP。');
       const path=await invoke<string|null>('pick_local_path',{kind:'zip'});
       if(!path)return;
-      const job=await api<NonNullable<VoiceStatus['job']>>('/tts/import','POST',{path});
+      const job=await api<NonNullable<VoiceStatus['job']>>('/tts/import','POST',{path,engine});
       setStatus(value=>({...value,job}));
     }catch(error){report((error as Error).message);}finally{setWorking(false);}
   }
@@ -96,16 +95,24 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
     else window.open(url,'_blank','noopener,noreferrer');
   }
 
-  function packageActions(engine:string){
-    return packages.filter(item=>item.engine===engine&&(item.quark_url||(item.cached&&(!item.active||item.sha256_mismatch)))).map(item=>{
+  function packageActions(engine:OfflineEngine){
+    const options=packages.filter(item=>item.engine===engine);
+    const downloads=options.filter(item=>item.quark_url);
+    return <><div className="actions">
+      {downloads.map(item=><button key={item.sha256} type="button" onClick={()=>openDownload(item.quark_url)}>
+        <Download size={15}/>夸克下载{downloads.length>1&&(item.training?' · 训练版':' · 推理版')}
+      </button>)}
+      <button type="button" disabled={!available||working||!!pendingService||!!activating} onClick={()=>void importPackage(engine)}
+        aria-label={`导入 ${engineNames[engine]} ZIP`}><FileArchive size={16}/>导入 ZIP</button>
+    </div>
+    {options.filter(item=>item.cached&&(!item.active||item.sha256_mismatch)).map(item=>{
       const variant=engine==='sovits'?(item.training?'训练版':'推理版'):'';
       return <div className="actions" key={item.sha256}>
         {item.cached&&item.sha256_mismatch&&<span className="voice-warning">SHA-256 不匹配</span>}
         {item.cached&&!item.active&&<button type="button" disabled={!available||working||previewing||!!pendingService||!!activating}
           onClick={()=>void activate(engine,item.sha256)}>{activating===item.sha256?'正在启用…':`启用已导入${variant||'包'}`}</button>}
-        {item.quark_url&&<button type="button" onClick={()=>openDownload(item.quark_url)}><Download size={15}/>夸克下载</button>}
       </div>;
-    });
+    })}</>;
   }
 
   function listenTrained(id:string){
@@ -162,17 +169,21 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
 
   return <div className="stack">
     <section className="panel">
-      <div className="section-head"><h2>本地语音服务</h2><div className="actions">
+      <div className="section-head"><h2>本地语音服务</h2>
         <button type="button" disabled={!available||working||previewing||recording||!!pendingService||!!activating}
           onClick={()=>{setResetError('');resetDialog.current?.showModal();}}>恢复未安装状态</button>
-        <button disabled={!available||working||!!pendingService||!!activating} onClick={()=>void importPackage()}><FileArchive size={17}/>导入 ZIP</button>
-      </div></div>
-      <p className="muted">{hasDownloads?'从夸克网盘下载原始 ZIP 后导入，软件会校验并解压。':'夸克网盘下载地址待发布。已有 FunASR 或 TTS ZIP 可直接导入。'}</p>
-      <div className="engines">{Object.entries(engineNames).map(([id,label])=>{
+      </div>
+      <div className="voice-install-guide">
+        <p><strong>下载 ZIP</strong><span>保存在浏览器的「下载」目录或任意本机文件夹。</span></p>
+        <p><strong>导入安装</strong><span>在对应卡片点「导入 ZIP」，选择下载好的完整 ZIP。软件会校验并自动解压，原 ZIP 保留在原处。</span></p>
+      </div>
+      <div className="engines">{(['breeze','sovits'] as const).map(id=>{
+        const label=engineNames[id];
         const installed=status.engines[id];
         const phase=pendingService?.id===id?(pendingService.enabled?'starting':'stopping'):installed?.state;
         return <article className="engine" key={id} aria-label={label}>
           <div className="section-head"><strong>{label}</strong><span className="service-state" data-running={phase==='running'}>{phase?engineState[phase]:packages.some(item=>item.engine===id&&item.cached)?'已导入 · 待启用':'未安装'}</span></div>
+          <span className="muted">语音合成 · 自动安装到 <code>data/tts</code></span>
           {installed&&<><span className="muted">{installed.voice}{id==='sovits'&&installed.training?' · 含训练组件':''}</span>
             <div className="actions"><button onClick={()=>void control(id,installed.state!=='running')}
               disabled={!available||working||previewing||!!pendingService||!!activating||phase==='starting'||phase==='stopping'}>
@@ -181,13 +192,15 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
           {packageActions(id)}
         </article>;
       })}
-        <article className="engine" aria-label="FunASR">
+        <article className="engine" aria-label="FunASR" id="funasr-package" tabIndex={-1}>
           <div className="section-head"><strong>FunASR</strong><span className="service-state">{status.asr_installed?'可用':packages.some(item=>item.engine==='funasr'&&item.cached)?'已导入 · 待启用':'未安装'}</span></div>
-          <span className="muted">中文语音识别 · CPU 离线</span>
+          <span className="muted">中文语音识别 · 自动安装到 <code>data/asr</code></span>
           {packageActions('funasr')}
         </article>
       </div>
-      {status.job&&<div className="job" role="status"><strong>{status.job.kind==='train'?'音色训练':'语音包导入'} · {status.job.phase}</strong>
+      {status.job&&<div className="job" role="status"><div className="section-head">
+        <strong>{status.job.kind==='train'?'音色训练':status.job.engine?`${engineNames[status.job.engine]} 导入`:'语音包导入'} · {status.job.phase}</strong>
+        <small>{status.job.progress}%</small></div>
         <progress max={100} value={status.job.progress} aria-label="语音任务进度"/>
         {status.job.message&&<p className="problem">{status.job.message}</p>}
         {status.job.warning&&<p className="voice-warning">{status.job.warning}</p>}

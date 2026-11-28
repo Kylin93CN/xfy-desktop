@@ -204,6 +204,14 @@ export default function App() {
     history.replaceState(null,'',next==='home'?'/':`/?page=${next}`);
     window.scrollTo(0,0);
   }
+  function openFunAsr(){
+    navigate('voice');
+    window.requestAnimationFrame(()=>{
+      const card=document.getElementById('funasr-package');
+      card?.focus({preventScroll:true});
+      card?.scrollIntoView({block:'nearest'});
+    });
+  }
   return <div className="mvp-shell">
     <aside className="sidebar">
       <button className="brand" type="button" onClick={()=>navigate('home')} aria-label="返回首页"><span><img src="/app-icon.png" width={34} height={34} alt=""/></span><span><strong>小肥鱼</strong><small>桌面伙伴</small></span></button>
@@ -222,7 +230,7 @@ export default function App() {
     <div className="workspace">
       <header className="top-bar"><div className="top-location"><span>桌面伙伴</span><ChevronRight size={14}/><strong>{page.title}</strong></div><div className="toolbar">
         <span className="connection" data-ready={connected}><i/>{connected?"本机已连接":"正在连接"}</span>
-        {state&&<Microphone enabled={micOn} installed={state.asr_installed} busy={Boolean(state.run_id)} settings={state.settings} awake={awake} report={report}/>}
+        {state&&<Microphone enabled={micOn} installed={state.asr_installed} busy={Boolean(state.run_id)} settings={state.settings} awake={awake} report={report} onInstall={openFunAsr}/>}
         <button aria-pressed={mic&&microphone.allowed} disabled={!microphone.ready} onClick={()=>{
           if(mic&&microphone.allowed){void api('/asr/stop','POST').catch(()=>{});setMic(false);}
           else void microphone.request().then(setMic);
@@ -276,7 +284,7 @@ export default function App() {
             report('已将训练音色应用到当前角色。',false);
           }}/>}
           {section==='settings'&&<div className="stack">
-            <Preferences state={state} report={report} openVoice={()=>navigate('voice')}/>
+            <Preferences state={state} report={report} openVoice={openFunAsr}/>
             <div className="two-column logs">
               {[{title:"最近识别（最多 10 条）",notes:state.asr_history},{title:"运行日志",notes:state.notices}].map(group=><section key={group.title} className="card"><div className="section-head"><h2>{group.title}</h2>{group.title==='运行日志'&&<DiagnosticsUpload/>}</div>
                 {group.notes.length?<ol>{group.notes.map((entry,index)=><li key={`${entry.time}-${index}`}><time>{new Date(entry.time).toLocaleTimeString()}</time>{entry.text}</li>)}</ol>:<p className="muted">暂无记录</p>}
