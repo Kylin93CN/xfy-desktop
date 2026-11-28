@@ -6,7 +6,8 @@ import {getCurrentWindow} from "@tauri-apps/api/window";
 import {api} from "./api";
 import {useAppearance,type Appearance} from "./appearance";
 import {useDesktopConnection} from "./desktopConnection";
-import PetAnimationMenu from "./PetAnimationMenu";
+import PetAnimationMenu,{animationRoles,animationTrigger} from "./PetAnimationMenu";
+import {petMenuLayout} from "./petMenuLayout";
 import {chooseIdle} from "./weightedIdle";
 import {animationUrl,balanceAmount,type Clip,type DeepSeekBalance,type Frame,type Role} from "./types";
 
@@ -27,6 +28,8 @@ export default function PetWindow({identifier}:{identifier:string}) {
   const [showAnimations,setShowAnimations]=useState(false);
   const [manual,setManual]=useState<{play_id:string;clip:Clip}>();
   const menuElement=useRef<HTMLDivElement>(null);
+  const triggerElement=useRef<HTMLButtonElement>(null);
+  const hideAnimations=useRef<number|undefined>(undefined);
   const [menuError,setMenuError]=useState('');
   const [balance,setBalance]=useState<MenuBalance>();
   const [continuous,setContinuous]=useState(false);
@@ -62,14 +65,22 @@ export default function PetWindow({identifier}:{identifier:string}) {
     if(!menu)return;
     const dismiss=(event:PointerEvent)=>{if(!menuElement.current?.contains(event.target as Node))setMenu(null);};
     document.addEventListener('pointerdown',dismiss,true);
-    return ()=>document.removeEventListener('pointerdown',dismiss,true);
+    return ()=>{document.removeEventListener('pointerdown',dismiss,true);window.clearTimeout(hideAnimations.current);};
   },[menu]);
   useLayoutEffect(()=>{
     const element=menuElement.current;
-    if(!menu||!element)return;
+    const trigger=triggerElement.current;
+    if(!menu||!element||!trigger)return;
     const position=()=>{
-      element.style.left=`${Math.max(6,Math.min(menu.x,window.innerWidth-element.offsetWidth-6))}px`;
-      element.style.top=`${Math.max(6,Math.min(menu.y,window.innerHeight-element.offsetHeight-6))}px`;
+      const layout=petMenuLayout({...menu,width:element.offsetWidth,height:element.offsetHeight},
+        {top:trigger.offsetTop,height:trigger.offsetHeight},{width:innerWidth,height:innerHeight});
+      element.style.left=`${layout.left}px`;
+      element.style.top=`${layout.top}px`;
+      element.dataset.flyoutSide=layout.side;
+      element.style.setProperty('--flyout-x',`${layout.flyoutX}px`);
+      element.style.setProperty('--flyout-y',`${layout.flyoutY}px`);
+      element.style.setProperty('--flyout-width',`${layout.width}px`);
+      element.style.setProperty('--flyout-height',`${layout.height}px`);
     };
     position();
     const observer=new ResizeObserver(position);observer.observe(element);
@@ -87,6 +98,13 @@ export default function PetWindow({identifier}:{identifier:string}) {
   function menuAction(action:()=>Promise<unknown>){
     setMenu(null);
     void action().catch(error=>setMenuError(String(error)));
+  }
+  function openAnimations(){
+    window.clearTimeout(hideAnimations.current);setShowAnimations(true);
+  }
+  function scheduleHideAnimations(){
+    window.clearTimeout(hideAnimations.current);
+    hideAnimations.current=window.setTimeout(()=>setShowAnimations(false),160);
   }
   const wanted=(phase==="idle"&&idle)||role?.animations[phase]||role?.animations.idle;
   const clip=manual?.clip??clips.find(item=>item.id===wanted&&item.enabled);
@@ -115,34 +133,48 @@ export default function PetWindow({identifier}:{identifier:string}) {
         }}/>:<Fish phase={phase}/>}
     </div>
     <span className="pet-name">{role.name}</span>
-    {menu&&<div className={`pet-menu${showAnimations?' pet-menu-animations':''}`} role="menu" aria-label={showAnimations?'播放动画':`${role.name}的快捷菜单`} ref={menuElement} onPointerDown={event=>event.stopPropagation()}
+    {menu&&<div className="pet-menu" role="menu" aria-label={`${role.name}的快捷菜单`} ref={menuElement} onPointerDown={event=>event.stopPropagation()}
       onKeyDown={event=>{
+        const focused=document.activeElement as HTMLElement|null;
+        const submenu=focused?.closest('[role=menu]')??event.currentTarget;
+        const leftward=event.currentTarget.dataset.flyoutSide==='left';
+        if(event.key===(leftward?'ArrowLeft':'ArrowRight')){
+          const target=document.getElementById(focused?.getAttribute('aria-controls')??'')?.querySelector<HTMLButtonElement>('button');
+          if(target){target.focus();event.preventDefault();}
+          return;
+        }
+        if(event.key===(leftward?'ArrowRight':'ArrowLeft')){
+          const target=document.getElementById(submenu.getAttribute('aria-labelledby')??'');
+          if(target){target.focus();event.preventDefault();}
+          return;
+        }
         if(event.key!=='ArrowDown'&&event.key!=='ArrowUp')return;
-        const items=[...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')];
+        const items=[...submenu.querySelectorAll<HTMLButtonElement>('button')].filter(button=>button.closest('[role=menu]')===submenu);
         const index=items.indexOf(document.activeElement as HTMLButtonElement);
         items[(index+(event.key==='ArrowDown'?1:-1)+items.length)%items.length]?.focus();
         event.preventDefault();
       }}>
-      {showAnimations?<PetAnimationMenu close={()=>setShowAnimations(false)} play={(roleId,clipId)=>menuAction(()=>api('/animations/playback','POST',{role_id:roleId,clip_id:clipId}))}/>:<>
       <div className="pet-menu-heading"><span>{identifier==='default'?<img src="/app-icon.png" alt=""/>:<Monitor size={17}/>}</span>
         <div><strong>{role.name}</strong><small>{continuous?'长对话中':'桌面伙伴'}</small></div>
       </div>
-      <button role="menuitem" autoFocus onClick={()=>menuAction(()=>continuous?
+      <button role="menuitem" autoFocus onPointerEnter={scheduleHideAnimations} onClick={()=>menuAction(()=>continuous?
         api(`/asr/conversation/${identifier}`,'PUT',{enabled:false}):emitTo('main','pet-start-conversation',identifier))}>
         {continuous?<MicOff size={16}/>:<Mic size={16}/>}<span>{continuous?'结束长对话':'开始长对话'}</span>
       </button>
-      <button role="menuitem" type="button" aria-haspopup="menu" onClick={()=>setShowAnimations(true)}>
-        <Film size={16}/><span>播放动画</span><ChevronRight size={14}/>
+      <button id={animationTrigger} ref={triggerElement} role="menuitem" type="button" aria-haspopup="menu"
+        aria-controls={animationRoles} aria-expanded={showAnimations} onPointerEnter={openAnimations} onFocus={openAnimations} onClick={openAnimations}>
+        <Film size={16}/><span>播放动画</span><ChevronRight className="pet-menu-chevron" size={14}/>
       </button>
-      <div className="pet-menu-balance" role="status" aria-label="DeepSeek 余额" title={balance?.status==='error'?balance.message:undefined}>
+      <div className="pet-menu-balance" role="status" aria-label="DeepSeek 余额" title={balance?.status==='error'?balance.message:undefined} onPointerEnter={scheduleHideAnimations}>
         <small>DeepSeek 余额</small>
         {!balance||balance.status==='loading'?<span>正在查询…</span>:balance.status==='error'?<span>暂不可用</span>:
           balance.result.balance_infos.length?balance.result.balance_infos.map(row=><strong key={row.currency}>{balanceAmount(row)}</strong>):
           <span>{balance.result.is_available?'暂无余额记录':'余额不足'}</span>}
       </div>
       <div className="pet-menu-divider" role="separator"/>
-      <button role="menuitem" className="pet-quit" onClick={()=>menuAction(()=>invoke('exit_desktop'))}><LogOut size={16}/><span>退出</span></button>
-      </>}
+      <button role="menuitem" className="pet-quit" onPointerEnter={scheduleHideAnimations} onClick={()=>menuAction(()=>invoke('exit_desktop'))}><LogOut size={16}/><span>退出</span></button>
+      {showAnimations&&<PetAnimationMenu keepOpen={()=>window.clearTimeout(hideAnimations.current)}
+        play={(roleId,clipId)=>menuAction(()=>api('/animations/playback','POST',{role_id:roleId,clip_id:clipId}))}/>}
     </div>}
     {menuError&&<div className="pet-menu-error" role="alert">{menuError}</div>}
   </div>;
