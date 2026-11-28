@@ -17,7 +17,11 @@
 
 ## 常规动画
 
-每个角色可以单独绑定待机、聆听、思考和说话等动画。从「添加待机动画」搜索选择片段，并给各片段设置播放权重。在「动画资源」可导入 WebM 或 MP4，选中后自动预览，可创建分类并为片段选择分类。打开右键菜单后，悬停「播放动画」、角色和类别，点击动画名即可在对应桌宠上播放一遍。已有 dsh-pet 动画包可运行 `python scripts/import-dsh-assets.py "已有动画包目录"` 导入，目录应包含 `videos/`。也可指向[固定版本的 dsh-pet-indesktop 源码](https://github.com/MerZlin/dsh-pet-indesktop/tree/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e)。重启后小肥鱼会使用默认映射，并保留已有角色配置。素材在 `data/dsh-pet/`，按上游署名和个人非商业使用说明管理。见[素材署名](apps/desktop/public/pet-assets/upstream-shenshen/ATTRIBUTION.md)。
+每个角色可以单独绑定待机、聆听、思考和说话等动画。从「添加待机动画」搜索选择片段，并给各片段设置播放权重。在「动画资源」可导入 WebM 或 MP4，选中后自动预览，可创建分类并为片段选择分类。打开右键菜单后，悬停「播放动画」、角色和类别，点击动画名即可在对应桌宠上播放一遍。已有 dsh-pet 动画包可运行 `python scripts/import-dsh-assets.py "已有动画包目录"` 导入，目录应包含 `videos/`。重启后小肥鱼会使用默认映射，并保留已有角色配置。
+
+### dsh-pet 动画署名
+
+本项目适配的「深深」角色动画源自 [dsh-pet](https://github.com/PC2005-cloud/dsh-pet)，导入兼容 [dsh-pet-indesktop 的固定版本](https://github.com/MerZlin/dsh-pet-indesktop/tree/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e)。形象原型「溟月」由上善无形创作，DeepSeek 女仆鲸鱼娘由 ZipZipPipe 设计。该形象采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)，动画素材的发行和使用遵循[上游署名及非商业使用说明](apps/desktop/public/pet-assets/upstream-shenshen/ATTRIBUTION.md)。
 
 ## 离线语音包
 
