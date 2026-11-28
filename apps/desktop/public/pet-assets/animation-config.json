@@ -1,1 +1,11 @@
-{"categories":{"ungrouped":"未分组","idle":"待机","turn":"转向","move":"移动","click":"互动","drag":"拎起","random":"生活动作","events":"事件"}}
+{
+  "categories": {"ungrouped":"未分组","idle":"待机","turn":"转向","move":"移动","click":"互动","drag":"拎起","random":"生活动作","events":"事件"},
+  "default_dsh_animations": {
+    "idle": "idle/待机呼吸休闲",
+    "listening": "turn/东张西望",
+    "thinking": "random/工作状态-思考冒泡",
+    "speaking": "random/碎碎念-对屏碎碎念",
+    "happy": "click/点击回应-开心跃动",
+    "picked": "drag/被鼠标拖拽悬空反馈"
+  }
+}

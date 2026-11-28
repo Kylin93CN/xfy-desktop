@@ -8,6 +8,7 @@ export const edgeVoices={
 };
 export const voiceEngines={edge:'Edge TTS（在线）',windows:'Windows 系统音色',breeze:'Breeze TTS 2',gpt_sovits:'本地 GPT-SoVITS'};
 export type VoiceEngine=keyof typeof voiceEngines;
+export const isSystemVoice=(engine:string)=>engine==='edge'||engine==='windows';
 export type Voice={provider:VoiceEngine;enabled:boolean;speed:number;temperature:number;top_p:number;top_k:number;
   edge_name:string;custom_id:string;breeze:{url:string;reference:string;prompt:string;instruction:string;[key:string]:unknown};[key:string]:unknown};
 export type Role={id:string;persona:{identity:{name:string;[key:string]:string};speaking_style?:string;[key:string]:unknown};
@@ -25,7 +26,7 @@ export type Settings={model:string;asr_hotwords:string[];
 export type Frame={role_id:string;phase:Phase;text:string;run_id:string|null};
 export type Note={text:string;time:string};
 export type Snapshot={roles:Role[];settings:Settings;frames:Record<string,Frame>;run_id:string|null;
-  active_role:string|null;paused:boolean;asr_installed:boolean;asr_history:Note[];notices:Note[];key_configured:boolean;auto_memory:boolean};
+  active_role:string|null;paused:boolean;local_voice_supported?:boolean;asr_installed:boolean;asr_history:Note[];notices:Note[];key_configured:boolean;auto_memory:boolean};
 export type OfflineEngine='funasr'|'breeze'|'sovits';
 export type VoiceJob={id:string;kind:"import"|"train";state:"running"|"done"|"cancelled"|"error";engine?:OfflineEngine|null;
   phase:string;progress:number;message?:string;warning?:string;result?:{id?:string;name?:string}};

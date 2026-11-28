@@ -2,17 +2,17 @@ import {useEffect,useRef,useState} from "react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {AudioLines,Check,Download,FileArchive,Mic,Play,Square} from "lucide-react";
 import {api} from "./api";
-import {edgeVoices,voiceEngines,type OfflineEngine,type Role,type VoiceEngine,type VoiceStatus} from "./types";
+import {edgeVoices,isSystemVoice,voiceEngines,type OfflineEngine,type Role,type VoiceEngine,type VoiceStatus} from "./types";
 
 const engineNames={breeze:"Breeze TTS 2",sovits:"GPT-SoVITS V2",funasr:"FunASR"};
 const initial:VoiceStatus={engines:{},voices:[],job:null,running:null,asr_installed:false,packages:[]};
 const engineState={stopped:'已关闭',starting:'正在启动',running:'运行中',stopping:'正在关闭'};
 const jobState={done:'已完成',cancelled:'已取消',error:'失败'};
 
-export default function VoiceCenter({role,onRecording,onApply,report,requestMicrophone}:{role:Role;onRecording:(recording:boolean)=>void;requestMicrophone:()=>Promise<boolean>;
+export default function VoiceCenter({role,localVoice,onRecording,onApply,report,requestMicrophone}:{role:Role;localVoice:boolean;onRecording:(recording:boolean)=>void;requestMicrophone:()=>Promise<boolean>;
   onApply:(voice:string)=>Promise<void>;report:(message:string,error?:boolean)=>void}) {
   const [status,setStatus]=useState(initial),[working,setWorking]=useState(false),[previewing,setPreviewing]=useState(false);
-  const [preview,setPreview]=useState(""),[engine,setEngine]=useState<VoiceEngine>(role.voice.provider),[line,setLine]=useState("你好，我是陪在你身边的小肥鱼。");
+  const [preview,setPreview]=useState(""),[engine,setEngine]=useState<VoiceEngine>(localVoice||isSystemVoice(role.voice.provider)?role.voice.provider:'edge'),[line,setLine]=useState("你好，我是陪在你身边的小肥鱼。");
   const [edgeName,setEdgeName]=useState(role.voice.edge_name);
   const [sovitsVoice,setSovitsVoice]=useState(role.voice.custom_id),[applying,setApplying]=useState(false);
   const [pendingService,setPendingService]=useState<{id:string;enabled:boolean}|null>(null);
@@ -182,7 +182,7 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
   }
 
   return <div className="stack">
-    <section className="panel voice-services-panel">
+    {localVoice?<section className="panel voice-services-panel">
       <div className="section-head"><h2>本地语音服务</h2>
         <button className="voice-reset" type="button" disabled={!available||working||previewing||recording||!!pendingService||!!activating}
           onClick={()=>{setResetError('');resetDialog.current?.showModal();}}>恢复未安装状态</button>
@@ -237,11 +237,12 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
             <button className="danger" type="button" disabled={working} onClick={()=>void resetPackages()}>{working?'正在备份…':'确认恢复'}</button></div>
         </div>
       </dialog>
-    </section>
+    </section>:<section className="panel"><h2>32 位语音支持</h2>
+      <p className="muted">可使用在线 Edge TTS 和 Windows 系统音色。FunASR、Breeze TTS 2、GPT-SoVITS 和音色训练需要 Windows x64 版。</p></section>}
     <section className="panel">
       <div className="section-head"><h2>试听</h2><span className="muted">{role.persona.identity.name}</span></div>
       <div className="form-grid"><label>合成引擎<select ref={previewEngine} value={engine} onChange={event=>setEngine(event.target.value as VoiceEngine)}>
-        {Object.entries(voiceEngines).map(([value,label])=><option key={value} value={value}>{label}</option>)}
+        {Object.entries(voiceEngines).filter(([value])=>localVoice||isSystemVoice(value)).map(([value,label])=><option key={value} value={value}>{label}</option>)}
       </select></label>{engine==='edge'&&<label>试听音色<select value={edgeName} onChange={event=>setEdgeName(event.target.value)}>
         {Object.entries(edgeVoices).map(([value,label])=><option key={value} value={value}>{label}</option>)}
       </select></label>}{engine==='gpt_sovits'&&<label>GPT-SoVITS 音色<select value={selectedSovitsVoice}
@@ -260,7 +261,7 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
       </div>
       {preview&&<audio ref={player} controls src={preview} aria-label="试听播放"/>}
     </section>
-    <section className="panel">
+    {localVoice&&<section className="panel">
       <div className="section-head"><h2>一键训练 GPT-SoVITS</h2></div>
       <p className="muted">准备 3–10 秒的单人录音和对应逐字稿。Breeze 在本机生成素材，再训练 GPT-SoVITS。生成的音色遵循 Breeze 非商业许可。</p>
       {!trainReady&&<p className="muted">训练需要导入 Breeze TTS 2 和含训练组件的 GPT-SoVITS ZIP。</p>}
@@ -277,6 +278,6 @@ export default function VoiceCenter({role,onRecording,onApply,report,requestMicr
       {status.voices.length>0&&<ul className="trained-list">{status.voices.map(voice=><li key={voice.id}><span>{voice.name}</span>
         <button className="secondary" onClick={()=>listenTrained(voice.id)}>试听</button>
         <button className="secondary" disabled={applying} onClick={()=>void applySovitsVoice(voice.id)}>应用</button></li>)}</ul>}
-    </section>
+    </section>}
   </div>;
 }

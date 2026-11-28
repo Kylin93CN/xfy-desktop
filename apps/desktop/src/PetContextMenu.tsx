@@ -8,7 +8,7 @@ import PetAnimationMenu,{animationRoles,animationTrigger} from "./PetAnimationMe
 import {petMenuLayout} from "./petMenuLayout";
 import {balanceAmount,type DeepSeekBalance} from "./types";
 
-type Request={generation:number;roleId:string;name:string;continuous:boolean;appearance:Appearance|null;x:number;y:number};
+type Request={generation:number;roleId:string;name:string;continuous:boolean;localVoice?:boolean;appearance:Appearance|null;x:number;y:number};
 
 export default function PetContextMenu(){
   const [request,setRequest]=useState<Request|null>(null);
@@ -91,10 +91,10 @@ function Menu({request}:{request:Request}){
       <div className="pet-menu-heading"><span>{request.roleId==='default'?<img src="/app-icon.png" alt=""/>:<Monitor size={17}/>}</span>
         <div><strong>{request.name}</strong><small>{request.continuous?'长对话中':'桌面伙伴'}</small></div>
       </div>
-      <button role="menuitem" autoFocus onPointerEnter={scheduleHide} onClick={()=>action(()=>request.continuous?
+      {request.localVoice!==false&&<button role="menuitem" autoFocus onPointerEnter={scheduleHide} onClick={()=>action(()=>request.continuous?
         api(`/asr/conversation/${request.roleId}`,'PUT',{enabled:false}):emitTo('main','pet-start-conversation',request.roleId))}>
         {request.continuous?<MicOff size={16}/>:<Mic size={16}/>}<span>{request.continuous?'结束长对话':'开始长对话'}</span>
-      </button>
+      </button>}
       <button id={animationTrigger} ref={triggerRef} role="menuitem" type="button" aria-haspopup="menu"
         aria-controls={animationRoles} aria-expanded={showAnimations} onPointerEnter={openAnimations} onFocus={openAnimations} onClick={openAnimations}>
         <Film size={16}/><span>播放动画</span><ChevronRight size={14}/>

@@ -68,7 +68,8 @@ pub async fn open_pet_menu(window: WebviewWindow, x: f64, y: f64, name: String,
     let state = app.state::<MenuState>();
     let generation = state.sequence.fetch_add(1, Ordering::Relaxed) + 1;
     let request = serde_json::json!({"generation":generation, "roleId":role, "name":name,
-        "continuous":continuous, "appearance":appearance, "x":(physical_x-left) as f64/scale, "y":(physical_y-top) as f64/scale});
+        "continuous":continuous, "localVoice":cfg!(target_pointer_width="64"), "appearance":appearance,
+        "x":(physical_x-left) as f64/scale, "y":(physical_y-top) as f64/scale});
     *state.current.lock().map_err(|_| "快捷菜单状态不可用")? = Some(request.clone());
     app.emit_to(LABEL, "pet-context-open", request).map_err(|e| e.to_string())?;
     menu.show().map_err(|e| e.to_string())?;

@@ -4,7 +4,7 @@ import {
   MessageCircle, Mic, Monitor, ScanLine, Server, Volume2, Waves,
 } from 'lucide-react';
 import {api} from './api';
-import {animationUrl,edgeVoices,phases,voiceEngines,type Clip,type Phase,type Role,type Snapshot,type VoiceStatus} from './types';
+import {animationUrl,edgeVoices,isSystemVoice,phases,voiceEngines,type Clip,type Phase,type Role,type Snapshot,type VoiceStatus} from './types';
 import './home-overview.css';
 
 const previewPhases=[{name:'idle',Icon:CircleDot},{name:'listening',Icon:Mic},{name:'thinking',Icon:Activity},{name:'speaking',Icon:AudioLines}] as const;
@@ -34,7 +34,8 @@ export default function HomeOverview({state,role,clips,micOn,onSelect,onNavigate
 
   const clip=clips.find(item=>item.enabled&&item.id===role.animations[phase]);
   const edgeName=edgeVoices[role.voice.edge_name as keyof typeof edgeVoices]?.split(' · ')[0];
-  const details=role.voice.provider==='edge'?`Edge TTS · ${edgeName??'晓伊'}`:voiceEngines[role.voice.provider];
+  const engine=state.local_voice_supported!==false||isSystemVoice(role.voice.provider)?role.voice.provider:'edge';
+  const details=engine==='edge'?`Edge TTS · ${edgeName??'晓伊'}`:voiceEngines[engine];
 
   return <div className="home-grid">
         <section className="home-panel home-preview-panel" aria-labelledby="desktop-stage-title">
@@ -65,7 +66,7 @@ export default function HomeOverview({state,role,clips,micOn,onSelect,onNavigate
           <header className="home-panel-title"><div className="home-heading"><span className="home-heading-icon home-lavender"><AudioLines size={19}/></span><h2 id="voice-state-title">语音与对话</h2></div></header>
           <div className="home-voice-list">
             <VoiceRow icon={<Mic size={17}/>} name="麦克风" detail={micOn?'已允许采集音频':'关闭时可使用文字对话'} status={micOn?'已开启':'已关闭'} active={micOn}/>
-            <VoiceRow icon={<ScanLine size={17}/>} name="语音识别" detail="FunASR · 本机" status={state.asr_installed?'已安装':'未安装'} active={state.asr_installed}/>
+            <VoiceRow icon={<ScanLine size={17}/>} name="语音识别" detail="FunASR · 本机" status={state.local_voice_supported===false?'需 x64 版':state.asr_installed?'已安装':'未安装'} active={state.asr_installed}/>
             <VoiceRow icon={<Volume2 size={17}/>} name="语音合成" detail={details} status={role.voice.enabled?'已启用':'已关闭'} active={role.voice.enabled}/>
             <VoiceRow icon={<MessageCircle size={17}/>} name="对话模型" detail="DeepSeek" status={state.key_configured?'已配置':'待配置'} active={state.key_configured}/>
           </div>

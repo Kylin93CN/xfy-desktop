@@ -10,6 +10,7 @@ mod pet_menu;
 
 mod mvp_power;
 mod mvp_scale;
+#[cfg(windows)] mod webview2_setup;
 
 static EXITING: AtomicBool = AtomicBool::new(false);
 
@@ -196,6 +197,12 @@ fn desktop_root() -> Result<PathBuf, Box<dyn std::error::Error>> {
 }
 
 fn main(){
+    #[cfg(windows)]
+    {
+        let check_only = std::env::args_os().any(|argument| argument == "--check-webview2");
+        if !webview2_setup::check_or_install(check_only) { std::process::exit(1); }
+        if check_only { return; }
+    }
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             sync_role_windows, mvp_files::pick_local_path, mvp_files::open_animation_directory,

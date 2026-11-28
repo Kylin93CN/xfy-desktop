@@ -117,18 +117,20 @@ export default function App() {
   const audio=useRef<HTMLAudioElement|null>(null);
   const report=useCallback((text:string,error=true)=>setNotice({text,error}),[]);
   const microphone=useMicrophoneAccess(report);
+  const localVoice=state?.local_voice_supported!==false;
   const firstMic=useRef(false);
   useEffect(()=>{
-    if(!microphone.ready||!connected||firstMic.current)return;
+    if(!state||!localVoice||!microphone.ready||!connected||firstMic.current)return;
     firstMic.current=true;
     if(mic&&!microphone.decided)void microphone.request().then(setMic);
-  },[microphone,connected,mic,setMic]);
+  },[microphone,connected,mic,setMic,state,localVoice]);
   const {allowed,request}=microphone;
   useEffect(()=>{
     if(!isTauri())return;
     let disposed=false,off:(()=>void)|undefined;
     void listen<string>('pet-start-conversation',async ({payload})=>{
       try{
+        if(!localVoice)throw new Error('长对话需要 Windows x64 版。');
         if(recording)throw new Error('请先结束音色录音。');
         if(!allowed){
           const console=getCurrentWindow();
@@ -142,7 +144,7 @@ export default function App() {
       }catch(error){report(String(error));}
     }).then(unlisten=>{if(disposed)unlisten();else off=unlisten;});
     return ()=>{disposed=true;off?.();};
-  },[allowed,request,recording,report,setMic]);
+  },[allowed,request,recording,report,setMic,localVoice]);
   const stopSound=useCallback(()=>{if(audio.current){audio.current.pause();audio.current=null;}},[]);
   const play=useCallback((event:AudioEvent)=>{
     stopSound();
@@ -181,7 +183,7 @@ export default function App() {
   },[state?.roles,state?.paused,report]);
   const role=state?.roles.find(item=>item.id===selected)??state?.roles[0];
   const awake=state?.roles.find(item=>item.id===state.active_role)?.persona.identity.name;
-  const micOn=Boolean(connected&&mic&&microphone.allowed&&!state?.paused&&!recording);
+  const micOn=Boolean(localVoice&&connected&&mic&&microphone.allowed&&!state?.paused&&!recording);
   const {clips,categories}=useClips(role?.id??"",clipRevision,report);
   const page=sections.find(item=>item.id===section)!;
   useEffect(()=>{
@@ -230,13 +232,13 @@ export default function App() {
     <div className="workspace">
       <header className="top-bar"><div className="top-location"><span>桌面伙伴</span><ChevronRight size={14}/><strong>{page.title}</strong></div><div className="toolbar">
         <span className="connection" data-ready={connected}><i/>{connected?"本机已连接":"正在连接"}</span>
-        {state&&<Microphone enabled={micOn} installed={state.asr_installed} busy={Boolean(state.run_id)} settings={state.settings} awake={awake} report={report} onInstall={openFunAsr}/>}
-        <button aria-pressed={mic&&microphone.allowed} disabled={!microphone.ready} onClick={()=>{
+        {state&&localVoice&&<Microphone enabled={micOn} installed={state.asr_installed} busy={Boolean(state.run_id)} settings={state.settings} awake={awake} report={report} onInstall={openFunAsr}/>}
+        {localVoice&&<button aria-pressed={mic&&microphone.allowed} disabled={!state||!microphone.ready} onClick={()=>{
           if(mic&&microphone.allowed){void api('/asr/stop','POST').catch(()=>{});setMic(false);}
           else void microphone.request().then(setMic);
         }}>
           {mic&&microphone.allowed?<Mic size={16}/>:<MicOff size={16}/>}麦克风{mic&&microphone.allowed?"开启":"关闭"}
-        </button>
+        </button>}
         {state?.run_id&&<button onClick={()=>void api('/stop','POST').catch(error=>report(error.message))}><Square size={15}/>停止对话</button>}
       </div></header>
       <main className="mvp-main">
@@ -262,7 +264,7 @@ export default function App() {
           <button aria-label="关闭提示" onClick={()=>setNotice(null)}><X size={16}/></button></aside>}
         {!state||!role?<section className="card empty"><Radio size={20}/>正在连接本机服务…</section>:<>
           {section==='home'&&<HomeOverview key={role.id} role={role} clips={clips} state={state} micOn={micOn} onSelect={setSelected} onNavigate={navigate}/>}
-          {section==='roles'&&<Roles key={role.id} role={role} clips={clips} report={report} onSelect={setSelected}/>}
+          {section==='roles'&&<Roles key={role.id} role={role} localVoice={localVoice} clips={clips} report={report} onSelect={setSelected}/>}
           {section==='animations'&&<Animations key={role.id} role={role} clips={clips} categories={categories} report={report} refresh={()=>refreshClips(value=>value+1)}/>}
           {section==='chat'&&<section className="card">
             <div className="section-head">
@@ -279,7 +281,7 @@ export default function App() {
               void api('/memory/automatic','PUT',{enabled:event.target.checked}).catch(error=>report(error.message))}/>自动提取长期记忆</label>
             <BackupActions path="/backups/memory" label="记忆图谱" report={report}/>
           </div><MemoryGraphPanel revision={memoryRevision} theme={theme}/></>}
-          {section==='voice'&&<VoiceCenter key={role.id} role={role} requestMicrophone={microphone.request} onRecording={setRecording} report={report} onApply={async id=>{
+          {section==='voice'&&<VoiceCenter key={role.id} role={role} localVoice={localVoice} requestMicrophone={microphone.request} onRecording={setRecording} report={report} onApply={async id=>{
             await api('/roles','PUT',{...role,voice:{...role.voice,provider:'gpt_sovits',custom_id:id}});
             report('已将 GPT-SoVITS 音色应用到当前角色。',false);
           }}/>}

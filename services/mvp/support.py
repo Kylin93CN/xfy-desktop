@@ -104,7 +104,7 @@ async def request_json(method, url, *, payload=None):
             return json.loads(data)
 
 
-async def check_updates(root):
+async def check_updates(root, *, x86=False):
     url = setting('update_url', 'XFY_UPDATE_URL')
     if not url:
         raise ValueError('在线更新地址尚未配置。')
@@ -114,8 +114,11 @@ async def check_updates(root):
         raise ValueError('无法读取在线版本，请稍后重试。') from error
     current = app_version(root)
     available = tuple(map(int, release.version.split('.'))) > tuple(map(int, current.split('.')))
+    download = release_link(release.url)
+    if x86 and available:
+        download = f'https://github.com/Kylin93CN/xfy-desktop/releases/tag/v{release.version}'
     return {'current': current, 'latest': release.version, 'available': available,
-            'notes': release.notes, 'url': release_link(release.url)}
+            'notes': release.notes, 'url': download}
 
 
 def log_tail(path):

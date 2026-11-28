@@ -12,12 +12,32 @@ from fastapi.testclient import TestClient
 from httpx import Response
 import numpy as np
 
+from services.agent.animations import AnimationLibrary
 from services.mvp.app import create_app
 from services.mvp.bundles import ASR_FILES, TTS_FILES, CancelledImport, activate_bundle, install_archive
 from services.mvp.models import Settings, Voice
 
 
 class OfflineImportTests(unittest.TestCase):
+    def test_bundled_animations_are_available_to_fresh_installations(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            library=AnimationLibrary(root,root/'data',SimpleNamespace(get=lambda _,default:default))
+            metadata=library.assets/'upstream-shenshen'
+            metadata.mkdir(parents=True)
+            clip={'id':'idle/example','file':'videos/idle.webm','category':'idle'}
+            (metadata/'manifest.json').write_text(json.dumps({'clips':[clip]}),'utf-8')
+            (library.assets/'animation-config.json').write_text(json.dumps({'categories':{'idle':'待机'}}),'utf-8')
+            resource=library.bundled_dsh/clip['file']
+            resource.parent.mkdir(parents=True)
+            resource.write_bytes(b'bundled')
+            self.assertEqual(library.dsh_clips(),[clip])
+            self.assertEqual(library.source(clip['id']).read_bytes(),b'bundled')
+            local=library.dsh/clip['file']
+            local.parent.mkdir(parents=True)
+            local.write_bytes(b'local')
+            self.assertEqual(library.source(clip['id']).read_bytes(),b'local')
+
     def test_import_card_rejects_a_different_engine_before_hashing(self):
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
@@ -181,6 +201,19 @@ class DesktopApiTests(unittest.TestCase):
                 accepted=client.post('/v1/support/diagnostics',json=report)
                 self.assertEqual(accepted.json(),{'id':'0'*36})
                 response.assert_awaited_with('POST','https://test.invalid/upload',payload=report)
+
+    def test_windows_x86_disables_offline_packs_and_uses_release_page_for_updates(self):
+        with tempfile.TemporaryDirectory() as temporary, patch('services.mvp.runtime.LOCAL_VOICE_SUPPORTED',False):
+            app=create_app(data=temporary)
+            update={'version':'0.10.0','url':'https://github.com/Kylin93CN/xfy-desktop/releases/download/v0.10.0/example-x64.zip'}
+            with patch('services.mvp.support.request_json',AsyncMock(return_value=update)), TestClient(app) as client:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                self.assertFalse(client.get('/v1/state').json()['local_voice_supported'])
+                self.assertEqual(client.get('/v1/tts/status').json()['packages'],[])
+                self.assertIn('Windows x64',client.post('/v1/asr/prepare').json()['message'])
+                self.assertIn('Windows x64',client.post('/v1/tts/import',json={'path':'example.zip','engine':'breeze'}).json()['message'])
+                self.assertEqual(client.get('/v1/support/update').json()['url'],
+                                 'https://github.com/Kylin93CN/xfy-desktop/releases/tag/v0.10.0')
 
     def test_sovits_preview_can_use_bundled_or_trained_voice_without_changing_role(self):
         with tempfile.TemporaryDirectory() as temporary:

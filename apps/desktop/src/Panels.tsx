@@ -9,7 +9,7 @@ import type {Appearance} from "./appearance";
 import CommaListInput from "./CommaListInput";
 import CreatorProfileLink from "./CreatorProfileLink";
 import {UpdateCheck} from "./SupportControls";
-import {animationUrl,balanceAmount,edgeVoices,phases,voiceEngines,type AnimationLibrary,type Clip,type DeepSeekBalance,type Phase,type Role,type Settings,type Snapshot,type VoiceEngine,type VoiceStatus} from "./types";
+import {animationUrl,balanceAmount,edgeVoices,isSystemVoice,phases,voiceEngines,type AnimationLibrary,type Clip,type DeepSeekBalance,type Phase,type Role,type Settings,type Snapshot,type VoiceEngine,type VoiceStatus} from "./types";
 
 type Report=(message:string,error?:boolean)=>void;
 
@@ -26,7 +26,7 @@ export function useClips(roleId:string,revision:number,report:Report){
   return result.roleId===roleId?result:{clips:[],categories:{}};
 }
 
-export function Roles({role,clips,report,onSelect}:{role:Role;clips:Clip[];report:Report;onSelect:(id:string)=>void}) {
+export function Roles({role,localVoice,clips,report,onSelect}:{role:Role;localVoice:boolean;clips:Clip[];report:Report;onSelect:(id:string)=>void}) {
   const [draft,setDraft]=useState(role),[dirty,setDirty]=useState(false);
   const [voices,setVoices]=useState<VoiceStatus['voices']>([]),[busy,setBusy]=useState(false);
   const [optimizing,setOptimizing]=useState(false);
@@ -58,13 +58,13 @@ export function Roles({role,clips,report,onSelect}:{role:Role;clips:Clip[];repor
     catch(error){report((error as Error).message);}
     finally{setOptimizing(false);}
   }
-  const voice=draft.voice;
+  const voice=localVoice||isSystemVoice(draft.voice.provider)?draft.voice:{...draft.voice,provider:'edge' as const};
   return <fieldset className="role-fields roles-layout" disabled={busy}>
     <section className="panel">
       <div className="section-head"><h2>角色档案</h2><button disabled={!dirty||busy} onClick={()=>void save()}>保存角色</button></div>
       <div className="form-grid"><label>名字<input value={draft.persona.identity.name} onChange={event=>edit({persona:{...draft.persona,
         identity:{...draft.persona.identity,name:event.target.value}}})}/></label>
-        <label>唤醒词<CommaListInput value={draft.wake_words} onChange={wake_words=>edit({wake_words})}/></label></div>
+        {localVoice&&<label>唤醒词<CommaListInput value={draft.wake_words} onChange={wake_words=>edit({wake_words})}/></label>}</div>
       <label>人设<textarea aria-label="人设" rows={3} maxLength={2000} placeholder="用一句话描述性格和说话风格" value={brief} onChange={event=>updatePersona(event.target.value)}/></label>
       <div className="actions"><button onClick={()=>void optimize()} disabled={optimizing||!name.trim()||!brief.trim()||brief.length>1200}>
         <Sparkles size={16}/>{optimizing?'DeepSeek 正在完善':'用 DeepSeek 优化人设'}</button></div>
@@ -86,7 +86,7 @@ export function Roles({role,clips,report,onSelect}:{role:Role;clips:Clip[];repor
     </section>
     <section className="panel"><h2>角色声音</h2>
       <div className="form-grid"><label>声音引擎<select value={voice.provider} onChange={event=>edit({voice:{...voice,provider:event.target.value as VoiceEngine}})}>
-        {Object.entries(voiceEngines).map(([value,text])=><option key={value} value={value}>{text}</option>)}
+        {Object.entries(voiceEngines).filter(([value])=>localVoice||isSystemVoice(value)).map(([value,text])=><option key={value} value={value}>{text}</option>)}
       </select></label>{voice.provider==='edge'?<label>Edge 音色<select value={voice.edge_name} onChange={event=>edit({voice:{...voice,edge_name:event.target.value}})}>
         {Object.entries(edgeVoices).map(([value,text])=><option key={value} value={value}>{text}</option>)}</select></label>:
         ['gpt_sovits','breeze'].includes(voice.provider)&&<label>角色音色<select value={voice.custom_id} onChange={event=>edit({voice:{...voice,custom_id:event.target.value}})}>
@@ -269,15 +269,15 @@ export function Preferences({state,report,openVoice}:{state:Snapshot;report:Repo
         </div>
       </div><button type="button" className="secondary" disabled={!configured||balanceLoading} onClick={()=>refreshBalance(value=>value+1)}><RefreshCw size={15}/>刷新余额</button></div>
     </section>
-    <section className="panel"><div className="section-head"><h2>本地语音识别</h2><button className="secondary" onClick={openVoice}>{state.asr_installed?'管理 FunASR':'前往安装 FunASR'}</button></div>
+    <section className="panel">{state.local_voice_supported!==false?<><div className="section-head"><h2>本地语音识别</h2><button className="secondary" onClick={openVoice}>{state.asr_installed?'管理 FunASR':'前往安装 FunASR'}</button></div>
       <p><strong>FunASR · SeACo-Paraformer</strong> · {state.asr_installed?'已安装':'未安装'}</p>
       <p className="muted">导入 ZIP 后，在本机进行人声检测和转写。</p>
       <label>识别热词<CommaListInput value={value.asr_hotwords} onChange={asr_hotwords=>update({asr_hotwords})}/></label>
       <div className="form-grid"><label>静默结束一句（秒）<input type="number" step={.1} min={.3} max={3} value={value.silence_seconds}
         onChange={event=>update({silence_seconds:event.target.valueAsNumber})}/></label>
         <label>连续对话（秒）<input type="number" min={10} max={300} value={value.continuous_seconds} onChange={event=>update({continuous_seconds:event.target.valueAsNumber})}/></label>
-        <label>麦克风收音阈值<input type="number" min={.003} max={.2} step={.002} value={value.threshold} onChange={event=>update({threshold:event.target.valueAsNumber})}/></label>
-        <label>无语音气泡时长（秒）<input type="number" min={0} value={value.bubble_seconds} onChange={event=>update({bubble_seconds:event.target.valueAsNumber})}/></label></div>
+        <label>麦克风收音阈值<input type="number" min={.003} max={.2} step={.002} value={value.threshold} onChange={event=>update({threshold:event.target.valueAsNumber})}/></label></div></>:<><h2>对话与气泡</h2><p className="muted">32 位版可使用文字对话，麦克风识别需要 Windows x64 版。</p></>}
+      <label>无语音气泡时长（秒）<input type="number" min={0} value={value.bubble_seconds} onChange={event=>update({bubble_seconds:event.target.valueAsNumber})}/></label>
       <div className="actions">
         <button onClick={()=>void api('/settings','PUT',{...value,appearance:state.settings.appearance}).then(()=>report('设置已保存。',false)).catch(error=>report(error.message))}>保存设置</button>
         <button className="danger" type="button" onClick={()=>{setResetError('');resetDialog.current?.showModal();}}>恢复默认配置</button>

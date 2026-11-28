@@ -15,7 +15,6 @@ import threading
 from uuid import uuid4
 import wave
 
-import av
 import numpy as np
 
 from .bundles import CancelledImport, activate_bundle, child_environment, install_archive, package_options, wav_pcm, write_json
@@ -27,6 +26,8 @@ VERIFY_LINE = '阳台上的风慢慢停了，我们一起看看今天的天空�
 
 
 def normalize_recording(payload):
+    import av
+
     frames = bytearray()
     resampler = av.AudioResampler(format='s16', layout='mono', rate=24000)
     try:
@@ -96,6 +97,8 @@ class VoiceJobs:
         self.current = {**self.current, 'phase':phase, 'progress':progress}
 
     def status(self):
+        if not self.runtime.local_voice_supported:
+            return {'engines':{}, 'voices':[], 'running':None, 'job':None, 'asr_installed':False, 'packages':[]}
         return {**self.voices.status(), 'job':self.current, 'asr_installed':self.runtime.asr.installed(),
                 'packages': package_options(self.voices.data, self.runtime.asr_store)}
 
@@ -110,6 +113,7 @@ class VoiceJobs:
             self.changing_packages = False
 
     async def use_cached(self, engine, digest):
+        self.runtime.require_local_voice()
         async with self.change_packages():
             options = package_options(self.voices.data, self.runtime.asr_store)
             if not any(item['engine'] == engine and item['sha256'] == digest and item['cached'] for item in options):
@@ -151,6 +155,7 @@ class VoiceJobs:
             raise CancelledImport('已取消。')
 
     def import_zip(self, path, expected_engine=None):
+        self.runtime.require_local_voice()
         def warn(message):
             self.current = {**self.current, 'warning':message}
 
@@ -191,6 +196,7 @@ class VoiceJobs:
             await self.terminate_training()
 
     def train(self, raw, transcript, name):
+        self.runtime.require_local_voice()
         packages = self.voices.installed()
         if 'breeze' not in packages or not packages.get('sovits', {}).get('training'):
             raise ValueError('训练需要 Breeze TTS 2 ZIP 和包含训练组件的 GPT-SoVITS ZIP。')

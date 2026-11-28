@@ -4,10 +4,12 @@
 
 ## 首次运行
 
-从 [GitHub Releases](https://github.com/Kylin93CN/xfy-desktop/releases) 下载 Windows x64 便携 ZIP，完整解压后双击 `xfy-desktop.exe`。支持 Windows 10/11 x64，需要 Microsoft Edge WebView2 Runtime。
+从 [GitHub Releases](https://github.com/Kylin93CN/xfy-desktop/releases) 下载便携 ZIP，完整解压后双击 `xfy-desktop.exe`。Windows 10/11 64 位使用 x64 包。Windows 10 32 位可使用从 0.1.1 起构建的 x86 包，支持桌宠、文字对话、记忆、Edge TTS 和 Windows 系统音色。FunASR 语音识别、Breeze TTS 2、GPT-SoVITS 和音色训练使用 x64 包。
+
+0.1.1 起会在启动时自动检查 Microsoft Edge WebView2 Runtime。缺少时选择「是」，即可从微软下载并安装。也可以双击便携包内的 `Check-WebView2.cmd` 单独检查。需要手动安装时，可使用微软的 Evergreen 安装程序。 [微软 WebView2 下载页](https://developer.microsoft.com/microsoft-edge/webview2/)
 
 1. 在「设置与日志」填写 DeepSeek API Key，启用对话和人设优化。密钥保存在 Windows 凭据管理器。
-2. 需要语音唤醒时，点击顶部「FunASR 未安装」，在 FunASR 卡片点「夸克下载」，下载完成后点同一张卡片的「导入 ZIP」。应用会校验并自动解压，安装后可离线识别。
+2. x64 版需要语音唤醒时，点击顶部「FunASR 未安装」，在 FunASR 卡片点「夸克下载」，下载完成后点同一张卡片的「导入 ZIP」。应用会校验并自动解压，安装后可离线识别。
 
 关闭桌宠控制台即可退出。角色、动画、记忆和音色可一同备份 `data/`。
 
@@ -16,6 +18,10 @@
 在「角色与桌面」右上角可以添加角色。写一段简短人设后，点「用 DeepSeek 优化人设」查看扩写结果。采用后可以继续修改，再保存角色。打开角色档案中的「空闲时主动开口」可为该角色设置交流间隔，范围为 1–240 分钟。主动交流使用已配置的 DeepSeek 和该角色的语音设置。
 
 ## 常规动画
+
+0.1.1 便携包内置 6 段 dsh-pet 动画。首次打开就有待机、聆听、思考、说话、开心和拖动动画。
+
+想使用更多动作时，下载并解压[上游完整动画 ZIP](https://codeload.github.com/MerZlin/dsh-pet-indesktop/zip/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e)。进入 `assets/characters/shenshen/videos/`，把选中的 WebM 拖入「动画资源」，也可以一次选择多个文件。
 
 每个角色可以单独绑定待机、聆听、思考和说话等动画。从「添加待机动画」搜索选择片段，并给各片段设置播放权重。在「动画资源」可导入 WebM 或 MP4，选中后自动预览，可创建分类并为片段选择分类。打开右键菜单后，悬停「播放动画」、角色和类别，点击动画名即可在对应桌宠上播放一遍。已有 dsh-pet 动画包可运行 `python scripts/import-dsh-assets.py "已有动画包目录"` 导入，目录应包含 `videos/`。重启后小肥鱼会使用默认映射，并保留已有角色配置。
 
@@ -55,7 +61,12 @@ ZIP 体积约 9–13 GB。请给压缩包、解压和模型训练留出足够的
 
 需要 Python 3.11 或更新版本、Node.js 22 或更新版本、Rust MSVC 工具链和 Visual Studio C++ 构建工具。运行 `setup.cmd` 准备并构建，再双击 `start.cmd`。
 
-构建 Windows x64 便携包时，执行 `npm ci`，再运行 `powershell -NoProfile -File scripts/build-release.ps1`。ZIP 和 SHA-256 输出到 `release/`。
+构建便携包前执行 `npm ci`，并使用 `scripts/import-dsh-assets.py` 导入上游动画。构建会校验随包动画的 SHA-256。默认构建 x64。构建 x86 时，需要 Visual Studio 的 MSVC x86 工具，并在 x64 开发机上运行 `rustup target add i686-pc-windows-msvc`。ZIP 和 SHA-256 输出到 `release/`。
+
+```powershell
+powershell -NoProfile -File scripts/build-release.ps1 -Architecture x64
+powershell -NoProfile -File scripts/build-release.ps1 -Architecture x86
+```
 
 - `npm test` 验证前端逻辑。
 - `npm run build` 进行 TypeScript 检查并构建界面。

@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 from pathlib import Path
+import sys
 import time
 from uuid import uuid4
 
@@ -23,10 +24,8 @@ from .voice_jobs import VoiceJobs
 
 LOG = logging.getLogger(__name__)
 WAKE_REPLY_SECONDS = 10
-DSH_DEFAULTS = {
-    'idle':'idle/待机呼吸休闲', 'listening':'turn/东张西望', 'thinking':'random/工作状态-思考冒泡',
-    'speaking':'random/碎碎念-对屏碎碎念', 'happy':'click/点击回应-开心跃动', 'picked':'drag/被鼠标拖拽悬空反馈',
-}
+LOCAL_VOICE_SUPPORTED = os.name != 'nt' or sys.maxsize > 2**32
+LOCAL_VOICE_UNAVAILABLE = '本地识别、离线语音和音色训练需要 Windows x64 版。'
 
 
 class Provider(DeepSeekProvider):
@@ -42,6 +41,7 @@ class Runtime(Dialogue):
         self.memory = Memory(self.db)
         self.memory_recall = None
         self.provider = Provider(self.db)
+        self.local_voice_supported = LOCAL_VOICE_SUPPORTED
         self.portable = PortableVoices(data)
         self.voice_jobs = VoiceJobs(self)
         self.asr_store = data / 'asr'
@@ -72,14 +72,15 @@ class Runtime(Dialogue):
     def install_default_animations(self):
         if self.db.get('dsh_default_animations'):
             return
+        defaults=self.animations.config().get('default_dsh_animations', {})
         clips=self.animations.dsh_clips()
         identifiers={item['id'] for item in clips}
-        if not set(DSH_DEFAULTS.values())<=identifiers:
+        if not defaults or not set(defaults.values())<=identifiers:
             return
         roles=self.roles()
         main=next(item for item in roles if item.id=='default')
         main.animation_ids=list(dict.fromkeys([*main.animation_ids,*(item['id'] for item in clips)]))
-        main.animations={**DSH_DEFAULTS,**main.animations}
+        main.animations={**defaults,**main.animations}
         self.db.set('roles',[item.model_dump() for item in roles])
         self.db.set('dsh_default_animations',True)
 
@@ -242,7 +243,8 @@ class Runtime(Dialogue):
                     'active_role':role_id if self.active_role==role_id else None,
                     'single_turn':self.active_role==role_id and self.single_turn,
                     'appearance':self.settings().appearance.model_dump()}
-        return {**common,'settings':self.settings().model_dump(),'asr_installed':self.asr.installed(),'asr_history':self.asr_history,
+        return {**common,'settings':self.settings().model_dump(),'local_voice_supported':self.local_voice_supported,
+                'asr_installed':self.local_voice_supported and self.asr.installed(),'asr_history':self.asr_history,
                 'notices':self.notices,'key_configured':bool(self.provider.key()),'auto_memory':self.db.get('auto_memory',True)}
 
     async def emit(self, kind, payload):
@@ -264,6 +266,10 @@ class Runtime(Dialogue):
     async def speech(self, role, text, override=None, edge_name=None):
         voice = role.voice
         provider = override or voice.provider
+        if not self.local_voice_supported and provider in {'breeze','gpt_sovits'}:
+            if override:
+                self.require_local_voice()
+            provider = 'edge'
         if provider=='windows':
             return await WindowsTTS().synthesize(text,voice.options())
         if provider=='edge':
@@ -433,7 +439,12 @@ class Runtime(Dialogue):
             self.proactive_idle_since=time.monotonic()
             await self.emit('asr.conversation',{'role_id':None,'single_turn':False})
 
+    def require_local_voice(self):
+        if not self.local_voice_supported:
+            raise ValueError(LOCAL_VOICE_UNAVAILABLE)
+
     async def begin_listening(self, identifier, *, single_turn=False):
+        self.require_local_voice()
         if self.paused or not self.role(identifier).visible:
             raise ValueError('请先显示角色并解除暂停。')
         if self.active_role!=identifier:

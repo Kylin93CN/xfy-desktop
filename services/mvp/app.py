@@ -238,7 +238,7 @@ def create_app(root=ROOT, data=None):
 
     @app.get('/v1/support/update')
     async def check_updates():
-        return await support.check_updates(runtime.root)
+        return await support.check_updates(runtime.root, x86=not runtime.local_voice_supported)
 
     @app.get('/v1/support/diagnostics')
     async def preview_diagnostics():
@@ -317,6 +317,7 @@ def create_app(root=ROOT, data=None):
 
     @app.post('/v1/asr/prepare')
     async def prepare_asr():
+        runtime.require_local_voice()
         if runtime.voice_jobs.changing_packages:
             raise ValueError('语音配置正在更新，请稍后再试。')
         await asyncio.to_thread(runtime.asr.prepare)
@@ -338,6 +339,7 @@ def create_app(root=ROOT, data=None):
 
     @app.post('/v1/asr')
     async def recognize(request:Request):
+        runtime.require_local_voice()
         body=await request.body()
         if not 6400<=len(body)<=16_000*4*16 or len(body)%4:
             raise ValueError('识别音频长度无效。')
@@ -477,6 +479,7 @@ def create_app(root=ROOT, data=None):
 
     @app.put('/v1/tts/services/{engine}')
     async def tts_service(engine:Literal['breeze','sovits'],body:Enabled):
+        runtime.require_local_voice()
         if runtime.voice_jobs.running or runtime.voice_jobs.changing_packages:
             raise ValueError('请先等待语音导入或训练完成。')
         async with runtime.portable.lock:

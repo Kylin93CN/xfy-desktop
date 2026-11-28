@@ -15,19 +15,30 @@ class AnimationLibrary:
         self.assets = public if public.is_dir() else Path(root) / 'apps/desktop/dist/pet-assets'
         self.uploads = Path(data) / 'animations'
         self.dsh = Path(data) / 'dsh-pet'
+        self.bundled_dsh = Path(root) / 'resources/dsh-pet'
         self.db = db
 
     def dsh_clips(self):
         manifest = json.loads((self.assets / 'upstream-shenshen/manifest.json').read_text(encoding='utf-8'))
-        return [clip for clip in manifest['clips'] if self.dsh.joinpath(clip['file']).is_file()]
+        clips = []
+        for clip in manifest['clips']:
+            try:
+                self.dsh_source(clip['file'])
+            except ValueError:
+                continue
+            clips.append(clip)
+        return clips
 
     def state(self):
         return self.db.get('animation_library', {'groups': {}, 'clips': {}, 'imports': []})
 
+    def config(self):
+        return json.loads((self.assets / 'animation-config.json').read_text(encoding='utf-8'))
+
     def snapshot(self):
         manifest = json.loads((self.assets / 'upstream-shenshen/manifest.json').read_text(encoding='utf-8'))
         manifest['clips'] = self.dsh_clips()
-        config = json.loads((self.assets / 'animation-config.json').read_text(encoding='utf-8'))
+        config = self.config()
         saved = self.state()
         config['categories'].update(saved['groups'])
         config['categories'] = {k: v for k, v in config['categories'].items() if v is not None}
@@ -46,10 +57,10 @@ class AnimationLibrary:
         if clip is None:
             raise ValueError('动画不存在。')
         imported = next((c for c in self.state()['imports'] if c['id'] == clip_id), None)
-        root = self.uploads if imported else self.dsh
-        relative = Path(clip['file']).name if imported else clip['file']
-        path = (root / relative).resolve()
-        if not path.is_relative_to(root.resolve()) or not path.is_file():
+        if imported is None:
+            return self.dsh_source(clip['file'])
+        path = (self.uploads / Path(clip['file']).name).resolve()
+        if not path.is_relative_to(self.uploads.resolve()) or not path.is_file():
             raise ValueError('动画源文件不存在或路径无效。')
         return path
 
@@ -57,10 +68,11 @@ class AnimationLibrary:
         relative=Path(file)
         if relative.parts[:1]!=('videos',) or relative.suffix.lower()!='.webm':
             raise ValueError('动画来源无效。')
-        target=(self.dsh/relative).resolve()
-        if not target.is_relative_to(self.dsh.resolve()) or not target.is_file():
-            raise ValueError('动画源文件不存在。')
-        return target
+        for directory in (self.dsh, self.bundled_dsh):
+            target=(directory/relative).resolve()
+            if target.is_relative_to(directory.resolve()) and target.is_file():
+                return target
+        raise ValueError('动画源文件不存在。')
 
     def group(self, label, group_id=None):
         label = label.strip()
