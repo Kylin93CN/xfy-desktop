@@ -6,10 +6,12 @@
 
 从 [GitHub Releases](https://github.com/Kylin93CN/xfy-desktop/releases) 下载 Windows 10/11 64 位便携 ZIP。完整解压后双击 `xfy-desktop.exe`。v0.1.1 提供 x64 包和 SHA-256 校验文件。
 
+语音包、动画包和校验文件的名称、下载地址、安装位置及 Agent 操作步骤见[下载文件与安装指南](docs/INSTALL.md)。
+
 0.1.1 起会在启动时自动检查 Microsoft Edge WebView2 Runtime。缺少时选择「是」，即可从微软下载并安装。也可以双击便携包内的 `Check-WebView2.cmd` 单独检查。需要手动安装时，可使用微软的 Evergreen 安装程序。 [微软 WebView2 下载页](https://developer.microsoft.com/microsoft-edge/webview2/)
 
 1. 在「设置与日志」填写 DeepSeek API Key，启用对话和人设优化。密钥保存在 Windows 凭据管理器。
-2. 打开「一键安装」检查运行环境和可选组件。x64 版需要语音唤醒时，在「语音服务」里找到 FunASR，先从夸克下载，再点「导入 ZIP」。应用会校验并自动解压，安装后可离线识别。也可从顶部「FunASR 未安装」直达。
+2. 打开「一键安装」检查运行环境和可选组件。需要语音唤醒时，在「语音服务」里下载并导入 FunASR ZIP。也可从顶部「FunASR 未安装」直达。
 
 关闭桌宠控制台即可退出。角色、动画、记忆和音色可一同备份 `data/`。
 
@@ -33,19 +35,11 @@
 
 ## 离线语音包
 
-角色默认使用在线 Edge TTS 晓伊，也可以在音色列表里更换。使用离线引擎时，在「一键安装 → 语音服务」对应行点击「导入 ZIP」。ZIP 可以留在浏览器的「下载」目录或任意本机文件夹。应用校验 ZIP 的 SHA-256，然后在 `data/tts/` 自动解压，原 ZIP 保留在原处。安装后可在同一页手动启停服务，试听或角色发言需要时也会自动启动。Breeze 和 GPT-SoVITS 共用本机语音运行资源，切换引擎时会关闭上一套。配套离线包的默认音色为可莉。
+角色默认使用在线 Edge TTS 晓伊，也可以在音色列表里更换。使用离线引擎时，在「一键安装 → 语音服务」对应行导入原始 ZIP。安装后可在同一页手动启停服务，试听或角色发言需要时也会自动启动。Breeze 和 GPT-SoVITS 共用本机语音运行资源，切换引擎时会关闭上一套。配套离线包的默认音色为可莉。
 
 需要提前加载时，在「角色与桌面 → 角色声音」选择 Breeze 或本地 GPT-SoVITS，勾选「随桌宠自动启动本地语音服务」并保存。下次打开桌宠时会启动已安装的对应引擎。多个角色启用时优先主角色。
 
-| 语音包 | 用途 |
-| --- | --- |
-| `Breeze-TTS-2-Windows-x64.zip` | Breeze 试听、合成和生成训练语料。需要支持 BF16 的 NVIDIA CUDA 显卡。 |
-| `GPT-SoVITS-V2-Windows-x64-Training.zip` | GPT-SoVITS 试听、合成和本地 CUDA 训练。 |
-| `GPT-SoVITS-V2-Windows-x64.zip` | 兼容早先的推理包，可用于试听和合成。 |
-
-ZIP 体积约 9–13 GB。请给压缩包、解压和模型训练留出足够的磁盘空间。仓库含支持的包指纹，语音权重和运行环境由 ZIP 提供。Breeze 模型及其生成语料训练的音色适用其非商业许可，详细条款见随包说明。训练时使用有权使用的录音。
-
-点「夸克下载」取得完整 ZIP。SHA-256 与发布记录不一致时，软件会提示并继续导入结构完整的包。完成后可在对应行手动启用。
+Breeze 模型及其生成语料训练的音色适用其非商业许可，详细条款见随包说明。训练时使用有权使用的录音。
 
 首次安装 GPT-SoVITS 后，在其卡片点「选择角色音色」。试听区会列出随包的可莉和本机训练完成的音色。点「应用到当前角色」，角色后续对话就使用所选音色。
 
@@ -65,11 +59,10 @@ ZIP 体积约 9–13 GB。请给压缩包、解压和模型训练留出足够的
 
 需要 Python 3.11 或更新版本、Node.js 22 或更新版本、Rust MSVC 工具链和 Visual Studio C++ 构建工具。运行 `setup.cmd` 准备并构建，再双击 `start.cmd`。
 
-构建便携包前执行 `npm ci`，并使用 `scripts/import-dsh-assets.py` 导入上游动画。构建会校验随包动画的 SHA-256。默认构建 x64。构建 x86 时，需要 Visual Studio 的 MSVC x86 工具，并在 x64 开发机上运行 `rustup target add i686-pc-windows-msvc`。ZIP 和 SHA-256 输出到 `release/`。
+构建便携包前执行 `npm ci`，并使用 `scripts/import-dsh-assets.py` 导入上游动画。构建会校验随包动画的 SHA-256。ZIP 和 SHA-256 输出到 `release/`。
 
 ```powershell
 powershell -NoProfile -File scripts/build-release.ps1 -Architecture x64
-powershell -NoProfile -File scripts/build-release.ps1 -Architecture x86
 ```
 
 - `npm test` 验证前端逻辑。
