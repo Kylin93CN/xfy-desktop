@@ -48,14 +48,35 @@ Get-FileHash -Algorithm SHA256 -LiteralPath 'D:\Downloads\XiaoFeiYu-Desktop-0.1.
 
 ## 源码安装与国内镜像
 
-准备 Windows x64、Python 3.11 或以上、Node.js 22 或以上、Rust MSVC 工具链和 Visual Studio C++ 构建工具。源码 ZIP 请完整解压到可写目录。
+准备 Windows x64、Python 3.11 或以上、Node.js 22 或以上、Rust MSVC 工具链和 Visual Studio C++ 构建工具。C++ 构建工具需要包含 MSVC 和 Windows SDK。源码 ZIP 请完整解压到可写目录，或直接使用已有的源码仓库。
 
-国内网络可双击 `setup-cn.cmd`，也可在源码目录用 PowerShell 运行 `.\setup.cmd --china`。脚本依次安装 Python 依赖、安装 npm 依赖、构建界面和编译桌面程序，完成后双击 `start.cmd`。镜像只用于本次构建，继续使用同一份 npm 和 Cargo 锁文件。 [清华 PyPI 镜像](https://mirrors.tuna.tsinghua.edu.cn/help/pypi/) · [npmmirror](https://npmmirror.com/) · [RsProxy](https://rsproxy.cn/)
+在包含 `setup.cmd` 的源码目录打开 PowerShell，先运行安装。脚本会在当前目录创建或复用 `.venv`。看到 `Setup complete` 且退出码为 0 后，再启动桌宠。
 
-下载失败时，根据终端停在哪一步排查对应镜像。镜像同步或网络临时异常时，可稍后重试，或在能访问默认源的环境运行 `setup.cmd`。FunASR 和本地 TTS 仍从上文的夸克网盘下载 ZIP，再通过软件导入。无法安装编译工具时，可直接使用 Windows 便携包。
+```powershell
+.\setup.cmd
+if ($LASTEXITCODE -eq 0) { .\start.cmd }
+```
+
+| 命令 | 下载源 |
+| --- | --- |
+| `.\setup.cmd` | 自动检测。pip、npm、Cargo、rustup 各自探测默认下载入口，失败后尝试对应的国内镜像。 |
+| `.\setup.cmd --china` | 为本次安装指定清华 PyPI、npmmirror、RsProxy（Cargo）和清华 Rustup 镜像。也可以双击 `setup-cn.cmd`。 |
+| `.\setup.cmd --official` | 跳过探测，沿用工具的默认源或已有配置。公司内网源也可用这个入口。 |
+
+自动检测只测下载入口的连通性。有显式指定源或离线配置的环境变量时，沿用对应工具的配置。两个入口都未通过探测时，仍会让该工具尝试已有配置和缓存。镜像配置仅作用于这次安装，npm 和 Cargo 继续使用仓库里的锁文件。 [清华 PyPI 镜像](https://mirrors.tuna.tsinghua.edu.cn/help/pypi/) · [npmmirror](https://npmmirror.com/) · [RsProxy](https://rsproxy.cn/) · [清华 Rustup 镜像](https://mirrors.tuna.tsinghua.edu.cn/help/rustup/)
+
+遇到下载错误，先看终端前面的选源结果，再按出错的工具用手动选源命令重试。看到找不到 `link.exe` 或 Windows SDK 的提示时，先补装 Visual Studio 的 C++ 构建组件。FunASR、Breeze TTS 2 和 GPT-SoVITS 需要单独下载原始 ZIP，再到应用里导入。
 
 ## 用 Agent 协助安装
 
-把本页和已经下载的文件路径发给能操作 Windows 桌面的 Agent，并告诉它所需功能。若夸克要求登录或确认下载，在浏览器里完成后把 ZIP 的本机路径交给 Agent。可直接复制下面这段话并替换路径和组件名。
+把本页、你已有的本机文件路径和想安装的组件发给能操作 Windows 的 Agent。日常使用走便携包。需要修改或调试代码时，从源码安装。按对应场景复制下面的指令即可。
 
-> 请按这份安装指南在 Windows 上运行小肥鱼。便携 ZIP 在 `D:\Downloads\XiaoFeiYu-Desktop-0.1.1-windows-x64.zip`，我需要安装 FunASR 和 GPT-SoVITS。先核对同版本校验文件、完整解压桌宠并运行 `xfy-desktop.exe`。找到所选组件的完整 ZIP 后，从应用的「一键安装 → 语音服务」逐个导入，等每项显示「已完成」再进行下一项。完成后试听一条语音、测试一次麦克风识别，并告诉我成功的项目或界面上的错误。已有安装时请保留 `data/`。遇到需要我登录网盘的步骤，告诉我所缺的本机 ZIP 文件名。
+**从便携包安装**
+
+> 请按这份指南安装小肥鱼便携版。我的便携 ZIP 在 `D:\Downloads\XiaoFeiYu-Desktop-<版本>-windows-x64.zip`，我还需要 FunASR 和 GPT-SoVITS。核对同版本 SHA-256 后完整解压并启动，优先使用我已经下载的组件 ZIP。通过「一键安装 → 语音服务」逐个导入，等每项完成再验收。已有安装时请保留 `data/`。需要我登录网盘或授权麦克风时，告诉我具体卡在哪一步。
+
+**从源码安装**
+
+> 源码在 `D:\workspace\xfy-desktop`。请复用这个目录，检查 Windows x64、Python、Node.js、Rust MSVC、C++ 构建工具和 WebView2。在源码根目录先运行 `.\setup.cmd` 自动选源。等脚本返回退出码 0 后运行 `.\start.cmd`，打开控制台确认显示「本机已连接」。如果安装失败，请记录出错阶段、对应源、退出码和第一条具体错误。已有 `data/` 请保留。可选组件用我提供的原 ZIP 导入。
+
+Agent 验收时应区分软件已经启动、组件已经导入和功能已验证。请求安装 FunASR 时，用「最近识别」核对一次实际转写。请求安装本地 TTS 时，用「试听音色」核对实际音频。用户需要接手登录或授权时，说明所缺的文件或界面步骤。
