@@ -67,6 +67,33 @@ if ($LASTEXITCODE -eq 0) { .\start.cmd }
 
 遇到下载错误，先看终端前面的选源结果，再按出错的工具用手动选源命令重试。看到找不到 `link.exe` 或 Windows SDK 的提示时，先补装 Visual Studio 的 C++ 构建组件。FunASR、Breeze TTS 2 和 GPT-SoVITS 需要单独下载原始 ZIP，再到应用里导入。
 
+### 创建和删除本地测试副本
+
+另开一个 PowerShell，在要测试的 Git 仓库根目录执行下面的命令。Git 会把当前提交检出到同级的新目录。测试实例使用自己的 `.venv`、`data/` 和 WebView2 配置，可用独立端口与正式桌宠同时运行。
+
+```powershell
+$repo = (Get-Location).Path
+$test = Join-Path (Split-Path -Parent $repo) ('xfy-desktop-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+git worktree add --detach $test HEAD
+if ($LASTEXITCODE -ne 0) { throw '创建测试副本失败' }
+
+Set-Location -LiteralPath $test
+Remove-Item Env:PET_PYTHON, Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue
+$env:PORT = '17432'
+$env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $test '.runtime/webview-test'
+.\setup.cmd
+if ($LASTEXITCODE -eq 0) { .\start.cmd }
+```
+
+需要验证从零下载依赖时，在运行 `setup.cmd` 前，把 `PIP_CACHE_DIR`、`npm_config_cache` 和 `CARGO_HOME` 分别设为测试目录下的新子目录。测试仍使用本机已有的 Python、Node.js、MSVC 工具链和 WebView2 Runtime。
+
+测试完先退出测试桌宠和该副本启动的语音服务。在同一个 PowerShell 中执行以下命令，删除测试目录及其中的测试数据、依赖和日志，然后关闭该 PowerShell 窗口。
+
+```powershell
+Set-Location -LiteralPath $repo
+git worktree remove --force $test
+```
+
 ## 用 Agent 协助安装
 
 把本页、你已有的本机文件路径和想安装的组件发给能操作 Windows 的 Agent。日常使用走便携包。需要修改或调试代码时，从源码安装。按对应场景复制下面的指令即可。
