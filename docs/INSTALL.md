@@ -2,6 +2,8 @@
 
 本文中的「小肥鱼目录」是解压后包含 `xfy-desktop.exe` 的文件夹。下载的 ZIP 可以先放在浏览器的「下载」目录，或放在任意本机文件夹。桌宠便携 ZIP 需要完整解压。离线语音和完整动画 ZIP 直接交给软件导入，软件会自动解压并保留原 ZIP。
 
+当前发行版仅支持 Windows 10 / 11 x64（Intel / AMD 64 位）。请在 Windows「设置 → 系统 → 关于 → 系统类型」查看系统和处理器架构。
+
 ## 文件名与获取方式
 
 | 文件 | 用途 | 获取方式 |
@@ -25,10 +27,16 @@
 5. 验证 FunASR 时，确认其状态显示「已安装」，开启麦克风，叫角色名并说一句话，在「设置与日志 → 最近识别」查看转写结果。
 6. 导入完整动画时，打开「一键安装 → 其他功能 → 导入完整动画 ZIP」，选择目标角色和原 ZIP，完成后在该角色的「动画资源」里预览。单个 WebM 或 MP4 可以直接在「动画资源」拖入或选择文件。
 
-便携包哈希可用 PowerShell 核对。将路径换成下载的实际文件，对照 `.sha256` 文件中的首列。
+## GitHub 备用下载与校验
+
+GitHub Releases 下载慢时，复制 Assets 下便携 ZIP 的直链，在完整地址前加上 `https://gh-proxy.org/` 或 `https://ghfast.top/`。也可以打开 GH-Proxy 网页，粘贴同一条直链并选择下载节点。后续版本使用该版本自己的文件直链。 [GH-Proxy 使用说明](https://gh-proxy.com/en/docs/github-accelerator/)
+
+v0.1.2 Windows x64 便携 ZIP。 [GH-Proxy 下载](https://gh-proxy.org/https://github.com/Kylin93CN/xfy-desktop/releases/download/v0.1.2/XiaoFeiYu-Desktop-0.1.2-windows-x64.zip) · [GHFast 下载](https://ghfast.top/https://github.com/Kylin93CN/xfy-desktop/releases/download/v0.1.2/XiaoFeiYu-Desktop-0.1.2-windows-x64.zip)
+
+这些线路由第三方提供。使用备用线路时，从 GitHub Release 正文或 GitHub 官方提供的同版本 `.sha256` 文件获取预期校验值。用 PowerShell 计算下载文件的 SHA-256，两者一致后再解压启动。如果校验失败，删除这份 ZIP 并重新下载。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath 'D:\Downloads\XiaoFeiYu-Desktop-0.1.1-windows-x64.zip'
+Get-FileHash -Algorithm SHA256 -LiteralPath 'D:\Downloads\XiaoFeiYu-Desktop-0.1.2-windows-x64.zip'
 ```
 
 ## 安装后文件位置
