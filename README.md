@@ -6,7 +6,7 @@
 
 从 [GitHub Releases](https://github.com/Kylin93CN/xfy-desktop/releases) 下载 Windows 10/11 64 位便携 ZIP。完整解压后双击 `xfy-desktop.exe`。v0.1.1 提供 x64 包和 SHA-256 校验文件。
 
-语音包、动画包和校验文件的名称、下载地址、安装位置及 Agent 操作步骤见[下载文件与安装指南](docs/INSTALL.md)。
+语音包、动画包和校验文件的名称、下载地址及安装位置见[下载文件与安装指南](docs/INSTALL.md)。使用 AI 安装时，把[Agent 安装说明](docs/INSTALL.md#用-agent-协助安装)和已经下载的文件路径发给它即可，便携包和源码各有一段可直接复制的指令。
 
 0.1.1 起会在启动时自动检查 Microsoft Edge WebView2 Runtime。缺少时选择「是」，即可从微软下载并安装。也可以双击便携包内的 `Check-WebView2.cmd` 单独检查。需要手动安装时，可使用微软的 Evergreen 安装程序。 [微软 WebView2 下载页](https://developer.microsoft.com/microsoft-edge/webview2/)
 
@@ -57,7 +57,7 @@ Breeze 模型及其生成语料训练的音色适用其非商业许可，详细�
 
 ## 从源码构建
 
-需要 Python 3.11 或更新版本、Node.js 22 或更新版本、Rust MSVC 工具链和 Visual Studio C++ 构建工具。运行 `setup.cmd` 准备并构建，再双击 `start.cmd`。
+需要 Python 3.11 或更新版本、Node.js 22 或更新版本、Rust MSVC 工具链和 Visual Studio C++ 构建工具。双击 `setup.cmd`，或在 PowerShell 运行 `.\setup.cmd`。脚本会分别检测 pip、npm 和 Rust 下载入口，默认源访问失败时尝试国内镜像。终端显示 `Setup complete` 后运行 `.\start.cmd`。手动指定国内镜像、沿用自定义源和排错的方法见[源码安装与国内镜像](docs/INSTALL.md#源码安装与国内镜像)。
 
 构建便携包前执行 `npm ci`，并使用 `scripts/import-dsh-assets.py` 导入上游动画。构建会校验随包动画的 SHA-256。ZIP 和 SHA-256 输出到 `release/`。
 

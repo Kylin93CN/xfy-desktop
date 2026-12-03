@@ -1,0 +1,5 @@
+[source.crates-io]
+replace-with = "xfy-cn"
+
+[source.xfy-cn]
+registry = "sparse+https://rsproxy.cn/index/"
