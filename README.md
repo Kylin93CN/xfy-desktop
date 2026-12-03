@@ -4,7 +4,7 @@
 
 ## 首次运行
 
-从 [GitHub Releases](https://github.com/Kylin93CN/xfy-desktop/releases) 下载 Windows 10/11 64 位便携 ZIP。完整解压后双击 `xfy-desktop.exe`。v0.1.1 提供 x64 包和 SHA-256 校验文件。
+当前发行版仅支持 Windows 10 / 11 x64（Intel / AMD 64 位）。从 GitHub Releases 下载文件名包含 `windows-x64` 的便携 ZIP 和同名 `.sha256`，核对后完整解压并双击 `xfy-desktop.exe`。直连缓慢时可按指南使用 GH-Proxy。 [GitHub Releases](https://github.com/Kylin93CN/xfy-desktop/releases) · [备用下载与校验](docs/INSTALL.md#github-备用下载与校验)
 
 语音包、动画包和校验文件的名称、下载地址及安装位置见[下载文件与安装指南](docs/INSTALL.md)。使用 AI 安装时，把[Agent 安装说明](docs/INSTALL.md#用-agent-协助安装)和已经下载的文件路径发给它即可，便携包和源码各有一段可直接复制的指令。
 
@@ -21,7 +21,7 @@
 
 ## 常规动画
 
-0.1.1 便携包内置 6 段 dsh-pet 动画。首次打开就有待机、聆听、思考、说话、开心和拖动动画。
+便携包内置 6 段 dsh-pet 动画。首次打开就有待机、聆听、思考、说话、开心和拖动动画。
 
 想使用更多动作时，在「一键安装 → 其他功能」点击「下载更多」。下载后选择「导入完整动画 ZIP」和目标角色，原 ZIP 可直接导入。应用校验文件并补齐缺少的动画。也可下载上游原包。 [上游完整动画 ZIP](https://codeload.github.com/MerZlin/dsh-pet-indesktop/zip/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e)
 
