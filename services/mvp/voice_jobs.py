@@ -17,6 +17,7 @@ import wave
 
 import numpy as np
 
+from services.diagnostics import DiagnosticFailure, reason_message, remember_reason
 from .bundles import CancelledImport, activate_bundle, child_environment, install_archive, package_options, wav_pcm, write_json
 
 
@@ -77,6 +78,18 @@ def voice_job_error(kind, error):
     if kind == 'import' and message.startswith(('ZIP 为空', 'ZIP 无法读取', '无法识别 ZIP')):
         return 'VOICE_IMPORT_ARCHIVE'
     return f'{code}_FAILED'
+
+
+def import_reason(error):
+    if isinstance(error, DiagnosticFailure):return error.code
+    if isinstance(error, OSError):
+        winerror = getattr(error, 'winerror', None)
+        if winerror in (32, 33):return 'IMPORT_IN_USE'
+        if winerror == 206 or error.errno == errno.ENAMETOOLONG:return 'IMPORT_PATH_LONG'
+        if winerror in (39, 112) or error.errno == errno.ENOSPC:return 'IMPORT_DISK'
+        if isinstance(error, PermissionError):return 'IMPORT_ACCESS'
+        if isinstance(error, FileNotFoundError):return 'IMPORT_FILE'
+    return 'IMPORT_FAILED'
 
 
 class VoiceJobs:
@@ -140,12 +153,15 @@ class VoiceJobs:
                 self.current = {**self.current, 'state':'done', 'phase':'已完成', 'progress':100, 'result':result}
             except (CancelledImport, asyncio.CancelledError):
                 self.current = {**self.current, 'state':'cancelled', 'phase':'已取消'}
-            except ValueError as error:
-                LOG.warning('Local %s failed [XFY_DIAGNOSTIC=%s]', kind, voice_job_error(kind, error))
-                self.current = {**self.current, 'state':'error', 'message':str(error)}
             except Exception as error:
-                LOG.exception('Local %s failed [XFY_DIAGNOSTIC=%s]', kind, voice_job_error(kind, error))
-                self.current = {**self.current, 'state':'error', 'message':'任务失败，请检查本机磁盘和语音运行日志。'}
+                logger = LOG.warning if isinstance(error, DiagnosticFailure) else LOG.exception
+                logger('Local %s failed [XFY_DIAGNOSTIC=%s]', kind, voice_job_error(kind, error))
+                message = str(error) if isinstance(error, ValueError) else '任务失败，请检查本机磁盘和语音运行日志。'
+                if kind == 'import':
+                    reason = import_reason(error)
+                    remember_reason(self.runtime.db, reason, self.current.get('engine') or 'voice')
+                    if not isinstance(error, DiagnosticFailure):message = reason_message(reason)
+                self.current = {**self.current, 'state':'error', 'message':message}
 
         self.task = asyncio.create_task(execute())
         return self.current
@@ -163,6 +179,7 @@ class VoiceJobs:
             engine, fingerprint, spec = await asyncio.to_thread(install_archive, path, self.voices.data,
                 self.update, self.cancelled.is_set, asr_store=self.runtime.asr_store, warn=warn,
                 expected_engine=expected_engine)
+            self.current = {**self.current, 'engine':engine}
             self.check()
             if spec.get('sha256_mismatch'):
                 return {'engine':engine, 'sha256':fingerprint, 'awaiting_activation':True}

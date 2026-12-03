@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import os
+import logging
 from pathlib import Path
 import platform
 import secrets
@@ -19,6 +20,7 @@ from services.agent.animations import DSH_DOWNLOAD_URL, MAX_DSH_PACK, MAX_UPLOAD
 from services.agent.providers.base import ProviderError, credential_get, credential_set
 from services.agent.memory.service import TYPES
 from services.agent.voice.tts import WindowsTTS
+from services.diagnostics import DiagnosticFailure, remember_reason
 from .backups import ChatBackup, MemoryBackup, export_chat, export_memory, import_chat, import_memory, read_backup
 from .memory_graph import memory_graph
 from .models import EdgeVoiceName, Role, Settings, StrictModel, VoiceEngine
@@ -29,6 +31,7 @@ from .voice_jobs import MAX_RECORDING
 
 
 ROOT = Path(__file__).resolve().parents[2]
+LOG = logging.getLogger(__name__)
 
 
 def installed_webview2_version():
@@ -71,6 +74,10 @@ class LocalPath(StrictModel):
 
 class VoiceZip(LocalPath):
     engine: Literal['breeze', 'sovits', 'funasr'] | None = None
+
+
+class MicrophoneIssue(StrictModel):
+    code: Literal['MIC_DENIED', 'MIC_MISSING', 'MIC_BUSY', 'MIC_CAPTURE']
 
 
 class LocalClip(LocalPath):
@@ -292,6 +299,11 @@ def create_app(root=ROOT, data=None):
     async def upload_diagnostics(body: support.DiagnosticReport):
         return await support.upload(body)
 
+    @app.post('/v1/support/microphone')
+    async def microphone_issue(body: MicrophoneIssue):
+        remember_reason(runtime.db, body.code, 'mic')
+        return {'ok':True}
+
     @app.put('/v1/api-key')
     async def save_key(body:ApiKey):
         value=body.key.strip()
@@ -362,9 +374,19 @@ def create_app(root=ROOT, data=None):
     @app.post('/v1/asr/prepare')
     async def prepare_asr():
         runtime.require_local_voice()
-        if runtime.voice_jobs.changing_packages:
-            raise ValueError('语音配置正在更新，请稍后再试。')
-        await asyncio.to_thread(runtime.asr.prepare)
+        try:
+            if runtime.voice_jobs.changing_packages:
+                raise DiagnosticFailure('ASR_CONFIG_BUSY')
+            await asyncio.to_thread(runtime.asr.prepare)
+        except DiagnosticFailure as error:
+            remember_reason(runtime.db, error.code, 'funasr')
+            raise
+        except ValueError:
+            raise
+        except Exception as error:
+            LOG.exception('FunASR preparation failed')
+            remember_reason(runtime.db, 'ASR_START', 'funasr')
+            raise DiagnosticFailure('ASR_START') from error
         return {'ok':True}
 
     @app.post('/v1/asr/stop')
@@ -396,7 +418,11 @@ def create_app(root=ROOT, data=None):
         array=np.frombuffer(body,dtype='<f4')
         if not np.isfinite(array).all() or np.max(np.abs(array))>1:
             raise ValueError('识别音频格式无效。')
-        return await runtime.recognize(array)
+        try:
+            return await runtime.recognize(array)
+        except DiagnosticFailure as error:
+            remember_reason(runtime.db, error.code, 'funasr')
+            raise
 
     @app.post('/v1/session-power')
     async def power(body:Power):

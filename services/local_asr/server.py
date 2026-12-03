@@ -4,6 +4,7 @@ import json
 import os
 import secrets
 import socket
+import sys
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -27,6 +28,7 @@ class ASREngine:
         options=dict(device='cpu',ncpu=4,disable_update=True,disable_log=True,disable_pbar=True,trust_remote_code=False)
         if not (self.directory/'final/model.pt').is_file():
             raise ValueError('请先运行本地 ASR 准备脚本，模型尚未安装。')
+        print('[XFY_ASR_STAGE=model]', file=sys.stderr, flush=True)
         self.final=AutoModel(model=str(self.directory/'final'),**options)
         self.ready=True
 

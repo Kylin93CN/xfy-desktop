@@ -4,7 +4,8 @@ import {ExternalLink,RefreshCw,Upload} from "lucide-react";
 import {api} from "./api";
 
 type Update={current:string;latest:string;available:boolean;notes:string;url:string|null};
-type Preview={report:Record<string,unknown>;upload_available:boolean};
+type DiagnosticReason={code:string;component:string;stage:string;summary:string;hint:string};
+type Preview={report:Record<string,unknown>;reasons?:DiagnosticReason[];upload_available:boolean};
 
 export function UpdateCheck({currentVersion}:{currentVersion:string|null}){
   const [checking,setChecking]=useState(false),[result,setResult]=useState<Update>();
@@ -57,9 +58,11 @@ export function DiagnosticsUpload(){
     <dialog ref={dialog} className="permission-dialog diagnostics-dialog" aria-labelledby="diagnostics-title"
       onCancel={event=>{if(uploading)event.preventDefault();}}>
       <div className="stack"><h2 id="diagnostics-title">上传诊断日志</h2>
-        <p className="muted">仅发送预览中的版本、语音服务状态、错误计数和错误码。确认后上传。</p>
+        <p className="muted">确认后上传版本、组件状态和脱敏的错误分类。原始日志、对话及录音保存在本机。</p>
         {loading&&<p role="status">正在读取诊断信息…</p>}
-        {preview&&<textarea readOnly aria-label="将要上传的诊断内容" rows={8} value={JSON.stringify(preview.report,null,2)}/>}
+        {Boolean(preview?.reasons?.length)&&<ul aria-label="最近错误原因">{preview?.reasons?.map(item=>
+          <li key={`${item.component}:${item.code}`}><strong>{item.component} · {item.stage}</strong><div>{item.summary}{item.hint}</div></li>)}</ul>}
+        {preview&&<details><summary>查看将要上传的数据</summary><textarea readOnly aria-label="将要上传的诊断内容" rows={8} value={JSON.stringify(preview.report,null,2)}/></details>}
         {preview&&!preview.upload_available&&<p className="muted">云端日志接收地址尚未启用。</p>}
         {error&&<p className="problem" role="alert">{error}</p>}
         {receipt&&<p role="status">已上传。回执编号 {receipt}</p>}

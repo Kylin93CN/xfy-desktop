@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import Field, field_validator
 
+from services.diagnostics import COMPONENTS, REASONS, RECENT_KEY, RECENT_LIMIT
 from .bundles import read_json
 from .models import StrictModel
 
@@ -26,6 +27,17 @@ ERROR_CODES = read_json(Path(__file__).with_name('diagnostic_codes.json'), {})
 CODE_MARKER = re.compile(r'\[XFY_DIAGNOSTIC=([A-Z_]+)\]$')
 
 
+class DiagnosticReason(StrictModel):
+    code: str = Field(max_length=64)
+    component: Literal['mic', 'funasr', 'breeze', 'sovits', 'voice']
+
+    @field_validator('code')
+    @classmethod
+    def known_reason(cls, code):
+        if code not in REASONS:raise ValueError('诊断报告含未知原因。')
+        return code
+
+
 class DiagnosticReport(StrictModel):
     schema_version: Literal[1] = 1
     version: str = Field(pattern=r'^\d{1,6}\.\d{1,6}\.\d{1,6}$')
@@ -40,6 +52,7 @@ class DiagnosticReport(StrictModel):
     voice_train_errors: int = Field(ge=0, le=MAX_LOG_TAIL)
     http_errors: int = Field(ge=0, le=MAX_LOG_TAIL)
     error_codes: list[str] = Field(default_factory=list, max_length=8)
+    reasons: list[DiagnosticReason] = Field(default_factory=list, max_length=RECENT_LIMIT)
 
     @field_validator('error_codes')
     @classmethod
@@ -149,8 +162,11 @@ def preview(runtime):
     report = DiagnosticReport(version=app_version(runtime.root), asr_available=status['asr_installed'],
         voice_engines=sorted(status['engines']), running_engine=status['running'], voice_job=job.get('kind'),
         voice_job_state=job.get('state'), checksum_warning=bool(job.get('warning')),
-        error_codes=recent_error_codes(raw), **{key:raw.count(phrase) for key, (phrase, _) in EVENTS.items()})
-    return {'report':report.model_dump(), 'upload_available':bool(setting('diagnostics_url','XFY_DIAGNOSTICS_URL'))}
+        error_codes=recent_error_codes(raw), reasons=runtime.db.get(RECENT_KEY,[]),
+        **{key:raw.count(phrase) for key, (phrase, _) in EVENTS.items()})
+    reasons = [{'code':item.code, 'component':COMPONENTS[item.component], **REASONS[item.code]} for item in report.reasons]
+    return {'report':report.model_dump(), 'reasons':reasons,
+            'upload_available':bool(setting('diagnostics_url','XFY_DIAGNOSTICS_URL'))}
 
 
 async def upload(report: DiagnosticReport):

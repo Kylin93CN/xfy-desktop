@@ -20,6 +20,7 @@ import httpx
 
 from services.agent.voice.tts import AudioResult
 from services.agent.voice.local_asr import MODEL_FILES
+from services.diagnostics import DiagnosticFailure
 
 
 class CancelledImport(ValueError):
@@ -70,12 +71,12 @@ def safe_members(archive, root):
         if (len(parts) < 2 or parts[0] != root or '\\' in name or ':' in name or name.startswith('/')
                 or any(part == '..' or part != part.rstrip(' .') for part in parts)
                 or stat.S_ISLNK(entry.external_attr >> 16)):
-            raise ValueError('ZIP 含无效文件路径。')
+            raise DiagnosticFailure('IMPORT_LAYOUT', 'ZIP 含无效文件路径。请使用发布的原始 ZIP。')
         # Reject case-insensitive collisions before affecting a Windows install.
         relative = Path(*parts[1:])
         identity = relative.as_posix().casefold()
         if identity in seen or any(part.split('.')[0].casefold() in ('con','prn','aux','nul','com1','lpt1') for part in parts[1:]):
-            raise ValueError('ZIP 含重复或保留文件名。')
+            raise DiagnosticFailure('IMPORT_LAYOUT', 'ZIP 含重复或保留文件名。请使用发布的原始 ZIP。')
         seen.add(identity)
         yield entry, relative
 
@@ -149,18 +150,21 @@ def archive_voice_packages(data):
 
 def install_archive(path, store, update, cancelled, catalog=None, *, asr_store=None, warn=lambda _: None,
                     expected_engine=None):
-    path = local_file(path, '.zip')
+    try:
+        path = local_file(path, '.zip')
+    except (FileNotFoundError, ValueError) as error:
+        raise DiagnosticFailure('IMPORT_FILE') from error
     catalog = read_json(CATALOG, {}) if catalog is None else catalog
     size = path.stat().st_size
     if not size:
-        raise ValueError('ZIP 为空，请检查下载是否完整。')
+        raise DiagnosticFailure('IMPORT_ARCHIVE', 'ZIP 为空，请检查下载是否完整。')
     with path.open('rb') as source:
         try:
             with ZipFile(source) as bundle:
                 layout = identify_voice_bundle(bundle, catalog, size) if expected_engine else None
                 if layout and layout['engine'] != expected_engine:
                     name = NAMES.get(layout['engine'], 'FunASR')
-                    raise ValueError(f'这是 {name} 的 ZIP，请在 {name} 卡片导入。')
+                    raise DiagnosticFailure('IMPORT_ENGINE', f'这是 {name} 的 ZIP，请在 {name} 卡片导入。')
                 source.seek(0)
                 digest = hashlib.sha256()
                 total = 0
@@ -191,7 +195,7 @@ def install_archive(path, store, update, cancelled, catalog=None, *, asr_store=N
                     write_json(index, {**read_json(index, {}), fingerprint:spec})
                 return engine, fingerprint, spec
         except BadZipFile as error:
-            raise ValueError('ZIP 无法读取或文件校验失败，请检查下载是否完整。') from error
+            raise DiagnosticFailure('IMPORT_ARCHIVE', 'ZIP 无法读取或文件校验失败，请检查下载是否完整。') from error
 
 
 def identify_voice_bundle(bundle, catalog, size):
@@ -199,7 +203,7 @@ def identify_voice_bundle(bundle, catalog, size):
     matches = {(spec['engine'], spec['root']) for spec in catalog.values() if all(
         f"{spec['root']}/{name}" in files for name in (ASR_FILES if spec['engine']=='funasr' else TTS_FILES))}
     if len(matches) != 1:
-        raise ValueError('无法识别 ZIP 中的语音引擎或运行文件，请选择完整的离线包。')
+        raise DiagnosticFailure('IMPORT_CONTENTS', '无法识别 ZIP 中的语音引擎或运行文件，请选择完整的离线包。')
     engine, root = matches.pop()
     return {'engine':engine, 'root':root, 'bytes':size, 'sha256_mismatch':True,
             'training': engine=='sovits' and all(f'{root}/{name}' in files for name in TRAINING_FILES)}
@@ -210,7 +214,7 @@ def extract_voice_bundle(bundle, spec, destination, required, fingerprint, updat
         members = list(safe_members(bundle, spec['root']))
         expanded = sum(item.file_size for item, _ in members)
         if expanded > shutil.disk_usage(destination.parent).free - (256 << 20):
-            raise ValueError('目标磁盘空间不足，解压至少需要可用空间 %.1f GB。' % (expanded / 1e9))
+            raise DiagnosticFailure('IMPORT_DISK', '目标磁盘空间不足，解压至少需要可用空间 %.1f GB。' % (expanded / 1e9))
         payload = Path(stage) / 'payload'
         payload.mkdir()
         total = 0
@@ -230,7 +234,7 @@ def extract_voice_bundle(bundle, spec, destination, required, fingerprint, updat
                     total += len(block)
                     update('正在解压', 35 + total * 64 // max(expanded, 1))
         if any(not (payload / name).is_file() for name in required):
-            raise ValueError('离线包缺少运行时或模型文件。')
+            raise DiagnosticFailure('IMPORT_CONTENTS')
         (payload / '.verified').write_text(fingerprint, 'ascii')
         payload.replace(destination)
 

@@ -47,7 +47,7 @@ Breeze 模型及其生成语料训练的音色适用其非商业许可，详细�
 
 ### 更新和诊断
 
-在「设置与日志 → 关于小肥鱼」可以检查更新。「运行日志 → 上传诊断日志」可预览并主动提交版本、语音服务状态和错误摘要。
+在「设置与日志 → 关于小肥鱼」可以检查更新。麦克风、FunASR 及语音包遇到错误时，界面会说明失败原因和处理办法。「运行日志 → 上传诊断日志」可预览并主动提交版本、组件状态和脱敏错误分类。
 
 ### 一键训练
 
@@ -57,7 +57,7 @@ Breeze 模型及其生成语料训练的音色适用其非商业许可，详细�
 
 ## 从源码构建
 
-需要 Python 3.11 或更新版本、Node.js 22 或更新版本、Rust MSVC 工具链和 Visual Studio C++ 构建工具。运行 `setup.cmd` 准备并构建，再双击 `start.cmd`。
+需要 Python 3.11 或更新版本、Node.js 22 或更新版本、Rust MSVC 工具链和 Visual Studio C++ 构建工具。国内无代理可双击 `setup-cn.cmd`，或在 PowerShell 运行 `.\setup.cmd --china`。网络可正常访问默认源时双击 `setup.cmd`。构建完成后双击 `start.cmd`。详见[源码安装与国内镜像](docs/INSTALL.md#源码安装与国内镜像)。
 
 构建便携包前执行 `npm ci`，并使用 `scripts/import-dsh-assets.py` 导入上游动画。构建会校验随包动画的 SHA-256。ZIP 和 SHA-256 输出到 `release/`。
 

@@ -15,6 +15,8 @@ from httpx import Response
 import numpy as np
 
 from services.agent.animations import AnimationLibrary, DSH_DOWNLOAD_URL
+from services.agent.voice.local_asr import LocalASR
+from services.diagnostics import DiagnosticFailure
 from services.mvp.app import create_app
 from services.mvp.bundles import ASR_FILES, TTS_FILES, CancelledImport, activate_bundle, install_archive
 from services.mvp.models import Settings, Voice
@@ -272,6 +274,44 @@ class DesktopApiTests(unittest.TestCase):
                 accepted=client.post('/v1/support/diagnostics',json=report)
                 self.assertEqual(accepted.json(),{'id':'0'*36})
                 response.assert_awaited_with('POST','https://test.invalid/upload',payload=report)
+
+    def test_diagnostic_preview_shows_specific_mic_asr_and_import_reasons(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            runtime=app.state.runtime
+            with patch.object(runtime.asr,'prepare',side_effect=DiagnosticFailure('ASR_DLL')), TestClient(app) as client:
+                path='/v1/support/microphone'
+                self.assertEqual(client.post(path,json={'code':'MIC_BUSY'}).status_code,401)
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                self.assertEqual(client.post(path,json={'code':'MIC_BUSY','log':'private text'}).status_code,422)
+                self.assertEqual(client.post(path,json={'code':'MIC_DENIED'}).status_code,200)
+                response=client.post('/v1/asr/prepare')
+                self.assertEqual(response.status_code,400)
+                self.assertIn('DLL',response.json()['message'])
+                job=client.post('/v1/tts/import',json={'engine':'funasr','path':str(Path(temporary)/'not-for-upload.zip')})
+                self.assertEqual(job.status_code,200)
+                for _ in range(40):
+                    status=client.get('/v1/tts/status').json()['job']
+                    if status['state']!='running':break
+                    time.sleep(.025)
+                self.assertEqual(status['state'],'error')
+                self.assertIn('找不到',status['message'])
+                preview=client.get('/v1/support/diagnostics').json()
+                self.assertEqual(preview['report']['reasons'],[
+                    {'code':'IMPORT_FILE','component':'funasr'}, {'code':'ASR_DLL','component':'funasr'},
+                    {'code':'MIC_DENIED','component':'mic'}])
+                self.assertIn('加载',preview['reasons'][1]['stage'])
+                self.assertNotIn('not-for-upload.zip',json.dumps(preview))
+
+    def test_asr_startup_classifies_only_this_process_log(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log=Path(temporary)/'service.log'
+            old=b'ImportError: DLL load failed old attempt\n'
+            log.write_bytes(old+b'[XFY_ASR_STAGE=model]\nRuntimeError: private details\n')
+            asr=LocalASR(temporary,lambda:None)
+            asr.log_start=len(old)
+            self.assertEqual(asr.startup_failure(log,1),'ASR_MODEL')
+            self.assertEqual(asr.startup_failure(log,0xc0000135),'ASR_DLL')
 
     def test_windows_x86_disables_offline_packs_and_uses_release_page_for_updates(self):
         with tempfile.TemporaryDirectory() as temporary, patch('services.mvp.runtime.LOCAL_VOICE_SUPPORTED',False):

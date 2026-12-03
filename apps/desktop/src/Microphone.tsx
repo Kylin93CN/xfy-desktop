@@ -3,12 +3,16 @@ import {ChevronRight} from "lucide-react";
 import {api} from "./api";
 import type {Settings} from "./types";
 import worklet from "./voice-capture.worklet.js?url&no-inline";
+import reasons from "../../../services/diagnostic_reasons.json";
+
+const microphoneStatus = {MIC_DENIED:"麦克风权限受限", MIC_MISSING:"找不到麦克风", MIC_BUSY:"麦克风无法打开", MIC_CAPTURE:"音频初始化失败"};
 
 export default function Microphone({enabled,installed,busy,settings,proactive,awake,report,onInstall}:{enabled:boolean;installed:boolean;busy:boolean;settings:Settings;proactive:boolean;awake?:string;report:(message:string)=>void;onInstall:()=>void}) {
   const now=useRef({busy,settings,proactive,report});now.current={busy,settings,proactive,report};
   const meter=useRef<HTMLSpanElement>(null);
-  const [phase,setPhase]=useState("关闭");
+  const [phase,setPhase]=useState("关闭"),[failure,setFailure]=useState("");
   useEffect(()=>{
+    setFailure("");
     if(!enabled){setPhase("关闭");meter.current?.style.setProperty('--volume','0');return;}
     let closed=false,stream:MediaStream|undefined,context:AudioContext|undefined;
     let buffered:Float32Array[]=[],pre:Float32Array[]=[],quiet=0,speech=0,working=false;
@@ -25,6 +29,7 @@ export default function Microphone({enabled,installed,busy,settings,proactive,aw
       finally {working=false;}
     }
     async function start() {
+      let preparing=false;
       try {
         setPhase("打开麦克风");
         stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:false}});
@@ -71,9 +76,24 @@ export default function Microphone({enabled,installed,busy,settings,proactive,aw
         if(closed)return;
         if(!installed){setPhase("等待安装 FunASR");return;}
         setPhase("准备识别模型");
+        preparing=true;
         await api('/asr/prepare','POST');
         if(!closed){ready=true;setPhase("监听中");}
-      }catch(error){if(!closed){now.current.report((error as Error).message);setPhase("未就绪");}}
+      }catch(error){
+        if(closed)return;
+        const name=(error as Error).name;
+        const code=stream?"MIC_CAPTURE":["NotAllowedError","SecurityError"].includes(name)?"MIC_DENIED"
+          :["NotFoundError","OverconstrainedError"].includes(name)?"MIC_MISSING":name==="NotReadableError"?"MIC_BUSY":"MIC_CAPTURE";
+        const issue=reasons[code];
+        const message=preparing?(error as Error).message:issue.summary+issue.hint;
+        if(!preparing)void api('/support/microphone','POST',{code}).catch(()=>{});
+        setFailure(message);
+        setPhase(preparing?"FunASR 启动失败":microphoneStatus[code]);
+        now.current.report(message);
+        clearMeter();
+        stream?.getTracks().forEach(track=>track.stop());
+        if(context&&context.state!=="closed")void context.close().catch(()=>{});
+      }
     }
     void start();
     return ()=>{closed=true;clearMeter();stream?.getTracks().forEach(track=>track.stop());if(context?.state!=="closed")void context?.close().catch(()=>{});};
@@ -81,8 +101,8 @@ export default function Microphone({enabled,installed,busy,settings,proactive,aw
   const bars=<span className="mic-wave" aria-hidden="true" ref={meter}>{Array.from({length:7},(_,index)=><i key={index}/>)}</span>;
   if(!installed)return <button className="status-chip asr-install" type="button" onClick={onInstall} title="前往安装 FunASR"
     aria-label="FunASR 未安装，前往安装">{bars}<span>FunASR 未安装</span><ChevronRight size={13} aria-hidden="true"/></button>;
-  return <span className="status-chip" data-active={enabled&&phase!=="未就绪"} title="麦克风输入声量">
+  return <span className="status-chip" data-active={enabled&&!failure} title={failure||"麦克风输入声量"}>
     {bars}
-    <span>{enabled&&awake?`已唤醒 · ${awake}`:phase}</span>
+    <span>{enabled&&awake&&!failure?`已唤醒 · ${awake}`:phase}</span>
   </span>;
 }

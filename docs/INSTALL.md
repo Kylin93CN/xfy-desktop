@@ -46,6 +46,14 @@ Get-FileHash -Algorithm SHA256 -LiteralPath 'D:\Downloads\XiaoFeiYu-Desktop-0.1.
 
 安装目录由应用管理。添加资源、重新导入或切换语音包时请使用上面的应用入口。升级已有便携版时，先退出旧版并备份 `data/`，再把数据复制到新版的小肥鱼目录。
 
+## 源码安装与国内镜像
+
+准备 Windows x64、Python 3.11 或以上、Node.js 22 或以上、Rust MSVC 工具链和 Visual Studio C++ 构建工具。源码 ZIP 请完整解压到可写目录。
+
+国内网络可双击 `setup-cn.cmd`，也可在源码目录用 PowerShell 运行 `.\setup.cmd --china`。脚本依次安装 Python 依赖、安装 npm 依赖、构建界面和编译桌面程序，完成后双击 `start.cmd`。镜像只用于本次构建，继续使用同一份 npm 和 Cargo 锁文件。 [清华 PyPI 镜像](https://mirrors.tuna.tsinghua.edu.cn/help/pypi/) · [npmmirror](https://npmmirror.com/) · [RsProxy](https://rsproxy.cn/)
+
+下载失败时，根据终端停在哪一步排查对应镜像。镜像同步或网络临时异常时，可稍后重试，或在能访问默认源的环境运行 `setup.cmd`。FunASR 和本地 TTS 仍从上文的夸克网盘下载 ZIP，再通过软件导入。无法安装编译工具时，可直接使用 Windows 便携包。
+
 ## 用 Agent 协助安装
 
 把本页和已经下载的文件路径发给能操作 Windows 桌面的 Agent，并告诉它所需功能。若夸克要求登录或确认下载，在浏览器里完成后把 ZIP 的本机路径交给 Agent。可直接复制下面这段话并替换路径和组件名。
