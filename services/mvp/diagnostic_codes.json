@@ -11,5 +11,16 @@
   "VOICE_IMPORT_FAILED": "导入语音包失败。",
   "VOICE_TRAIN_DISK": "可用磁盘空间不足，无法训练音色。",
   "VOICE_TRAIN_FAILED": "训练音色失败。",
-  "SERVICE_HTTP_ERROR": "本地服务处理请求时发生异常。"
+  "SERVICE_HTTP_ERROR": "本地服务处理请求时发生异常。",
+  "STARTUP_FILES": "启动失败。缺少便携包运行文件，请完整解压 ZIP 后重试。",
+  "STARTUP_DIRECTORY": "启动失败。无法写入运行目录，请解压到可写的本机文件夹。",
+  "STARTUP_PORT": "启动失败。本机服务端口无效或已被占用。",
+  "STARTUP_SERVICE": "启动失败。无法初始化或验证本机后台服务。",
+  "STARTUP_PYTHON": "启动失败。无法找到或启动内置 Python。",
+  "STARTUP_BACKEND_EXIT": "启动失败。Python 后端在就绪前退出。",
+  "STARTUP_BACKEND_TIMEOUT": "启动失败。Python 后端未在预期时间内就绪。",
+  "STARTUP_WEBVIEW_RUNTIME": "启动失败。WebView2 Runtime 不可用。",
+  "STARTUP_WEBVIEW_WINDOW": "启动失败。无法创建 WebView2 控制台。",
+  "STARTUP_WINDOW_SETUP": "启动失败。无法初始化桌宠窗口。",
+  "STARTUP_DESKTOP": "启动失败。无法初始化桌面运行环境。"
 }
