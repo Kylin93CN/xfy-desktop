@@ -103,6 +103,12 @@ export default function App() {
   const theme=useAppearance(state?.settings.appearance,setNativeTheme);
   const [connected,setConnected]=useState(false);
   const [selected,setSelected]=useState("default");
+  const [scalePreview,setScalePreview]=useState<{roleId:string;scale:number}>();
+  const windowSync=useRef<Promise<void>>(Promise.resolve());
+  const previewScale=useCallback((roleId:string,scale?:number)=>{
+    if(scale!==undefined){setScalePreview({roleId,scale});return;}
+    setScalePreview(current=>current?.roleId===roleId?undefined:current);
+  },[]);
   const [clipRevision,refreshClips]=useState(0);
   const [memoryRevision,refreshMemory]=useState(0);
   const [chatRevision,refreshChat]=useState(0);
@@ -180,12 +186,22 @@ export default function App() {
   },value=>{setConnected(value);if(!value)stopSound();});
   useEffect(()=>stopSound,[stopSound]);
   useEffect(()=>{localStorage.setItem('xfy-microphone',mic?'on':'off');},[mic]);
+  const role=state?.roles.find(item=>item.id===selected)??state?.roles[0];
+  const activeScalePreview=section==='roles'&&scalePreview?.roleId===role?.id?scalePreview:undefined;
   useEffect(()=>{
     if(!state||!isTauri())return;
-    const roles=state.roles.filter(item=>item.visible).map(item=>({id:item.id,name:item.persona.identity.name,animation_scale:item.animation_scale}));
-    void invoke('sync_role_windows',{roles,hidden:state.paused}).catch(error=>report(String(error)));
-  },[state?.roles,state?.paused,report]);
-  const role=state?.roles.find(item=>item.id===selected)??state?.roles[0];
+    const roles=state.roles.filter(item=>item.visible).map(item=>({
+      id:item.id,name:item.persona.identity.name,
+      animation_scale:activeScalePreview?.roleId===item.id?activeScalePreview.scale:item.animation_scale,
+    }));
+    let current=true;
+    windowSync.current=windowSync.current.then(async ()=>{
+      if(!current)return;
+      try{await invoke('sync_role_windows',{roles,hidden:state.paused});}
+      catch(error){if(current)report(String(error));}
+    });
+    return ()=>{current=false;};
+  },[state?.roles,state?.paused,activeScalePreview,report]);
   const awake=state?.roles.find(item=>item.id===state.active_role)?.persona.identity.name;
   const micOn=Boolean(localVoice&&connected&&mic&&microphone.allowed&&!state?.paused&&!recording);
   const {clips,categories}=useClips(role?.id??"",clipRevision,report);
@@ -264,7 +280,8 @@ export default function App() {
           onVoice={target=>navigate('voice',target)} onSettings={()=>navigate('settings')} onAnimations={()=>navigate('animations')}/>
         :!state||!role?<section className="card empty"><Radio size={20}/>正在连接本机服务…</section>:<>
           {section==='home'&&<HomeOverview key={role.id} role={role} clips={clips} state={state} micOn={micOn} onSelect={setSelected} onNavigate={navigate}/>}
-          {section==='roles'&&<Roles key={role.id} role={role} localVoice={localVoice} clips={clips} report={report} onSelect={setSelected}/>}
+          {section==='roles'&&<Roles key={role.id} role={role} localVoice={localVoice} clips={clips} report={report}
+            onSelect={setSelected} onScalePreview={previewScale}/>}
           {section==='animations'&&<Animations key={role.id} role={role} clips={clips} categories={categories} report={report} refresh={()=>refreshClips(value=>value+1)}/>}
           {section==='chat'&&<section className="card">
             <div className="section-head">

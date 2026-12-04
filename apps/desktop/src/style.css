@@ -165,6 +165,8 @@ small, .muted { color: var(--muted); line-height: 1.55; }
 .idle-picker .stack button { justify-self: start; }
 .persona-result p { white-space: pre-wrap; }
 .role-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.role-scale-value { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.role-scale-value strong { color: var(--text); font-weight: 650; font-variant-numeric: tabular-nums; }
 .roles-layout { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; align-items: start; }
 .role-animation-panel { grid-column: 1/-1; }
 .drop-area { display: grid; justify-items: center; gap: 7px; padding: 17px; border: 1px dashed var(--accent-border); border-radius: 8px; background: var(--accent-soft); color: var(--accent-label); }
