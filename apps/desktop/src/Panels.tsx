@@ -3,13 +3,13 @@ import {invoke,isTauri} from "@tauri-apps/api/core";
 import {getVersion} from "@tauri-apps/api/app";
 import {version as packageVersion} from "../../../package.json";
 import {getCurrentWindow} from "@tauri-apps/api/window";
-import {Clock3,Fish,FolderOpen,Moon,Play,Plus,RefreshCw,Save,Sparkles,Sun,Upload} from "lucide-react";
+import {Clock3,FolderOpen,Github,Moon,Play,Plus,RefreshCw,Save,Sparkles,Sun,Upload} from "lucide-react";
 import {api} from "./api";
 import type {Appearance} from "./appearance";
 import CommaListInput from "./CommaListInput";
 import CreatorProfileLink from "./CreatorProfileLink";
 import {UpdateCheck} from "./SupportControls";
-import {avatarImage,RoleAvatar} from "./RoleAvatar";
+import {RoleAvatarEditor} from "./RoleAvatar";
 import {animationUrl,balanceAmount,edgeVoices,isSystemVoice,phases,voiceEngines,type AnimationLibrary,type Clip,type DeepSeekBalance,type Phase,type Role,type Settings,type Snapshot,type VoiceEngine,type VoiceStatus} from "./types";
 
 type Report=(message:string,error?:boolean)=>void;
@@ -38,8 +38,6 @@ export function Roles({role,avatar,localVoice,clips,report,onSelect,onScalePrevi
   const [idleSearch,setIdleSearch]=useState('');
   const [idleChoice,setIdleChoice]=useState('');
   const idleMenu=useRef<HTMLDetailsElement>(null);
-  const avatarInput=useRef<HTMLInputElement>(null);
-  const [avatarBusy,setAvatarBusy]=useState(false);
   const dirtyRef=useRef(dirty);
   dirtyRef.current=dirty;
   useEffect(()=>{if(!dirtyRef.current)setDraft(role);},[role]);
@@ -58,19 +56,6 @@ export function Roles({role,avatar,localVoice,clips,report,onSelect,onScalePrevi
     try{const saved=await api<Role>('/roles','PUT',{...draft,animation_ids:role.animation_ids});setDraft(saved);setDirty(false);report('已保存角色。',false);}
     catch(error){report((error as Error).message);}finally{setBusy(false);}
   }
-  async function changeAvatar(file?:File){
-    setAvatarBusy(true);
-    try{
-      const path=`/roles/${encodeURIComponent(role.id)}/avatar`;
-      if(file){
-        const form=new FormData();
-        form.append('file',await avatarImage(file),'avatar.png');
-        await api(path,'POST',form);
-      }else await api(path,'DELETE');
-      report(file?'头像已更换。':'已恢复默认头像。',false);
-    }catch(error){report((error as Error).message);}
-    finally{setAvatarBusy(false);}
-  }
   const name=draft.persona.identity.name,brief=draft.persona.identity.role??'';
   function updatePersona(text:string){
     edit({persona:{...draft.persona,identity:{...draft.persona.identity,role:text}}});
@@ -87,16 +72,7 @@ export function Roles({role,avatar,localVoice,clips,report,onSelect,onScalePrevi
     <section className="panel">
       <div className="section-head"><h2>角色档案</h2><button type="button" className="primary" disabled={!dirty||busy} onClick={()=>void save()}>
         <Save size={16} aria-hidden="true"/>{busy?'正在保存…':'保存当前角色'}</button></div>
-      <div className="role-avatar-editor">
-        <span className="role-avatar"><RoleAvatar id={role.id} src={avatar} fallback={<Fish size={24}/>}/></span>
-        <div className="actions" aria-label="角色头像">
-          <input ref={avatarInput} type="file" accept="image/png,image/jpeg,image/webp" aria-label="选择角色头像" hidden
-            onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void changeAvatar(file);}}/>
-          <button type="button" aria-busy={avatarBusy} disabled={avatarBusy} onClick={()=>avatarInput.current?.click()}>
-            {avatarBusy?'正在处理头像…':'更换头像'}</button>
-          {avatar&&<button type="button" disabled={avatarBusy} onClick={()=>void changeAvatar()}>恢复默认头像</button>}
-        </div>
-      </div>
+      <RoleAvatarEditor id={role.id} src={avatar} report={report}/>
       <div className="form-grid"><label>名字<input value={draft.persona.identity.name} onChange={event=>edit({persona:{...draft.persona,
         identity:{...draft.persona.identity,name:event.target.value}}})}/></label>
         {localVoice&&<label>唤醒词<CommaListInput value={draft.wake_words} onChange={wake_words=>edit({wake_words})}/></label>}</div>
@@ -338,6 +314,7 @@ export function Preferences({state,report}:{state:Snapshot;report:Report}){
 }
 
 export function About({report}:{report:Report}){
+  const project='https://github.com/Kylin93CN/xfy-desktop';
   const [appVersion,setAppVersion]=useState<string|null>(()=>isTauri()?null:packageVersion);
   useEffect(()=>{if(isTauri())void getVersion().then(setAppVersion).catch(()=>setAppVersion(packageVersion));},[]);
   return <section className="panel about-panel" aria-labelledby="about-title">
@@ -346,6 +323,10 @@ export function About({report}:{report:Report}){
       <div><dt>当前版本</dt><dd>{appVersion??'正在读取…'}</dd></div>
       <div><dt>在线更新</dt><dd><UpdateCheck currentVersion={appVersion}/></dd></div>
       <div><dt>抖音主页</dt><dd><CreatorProfileLink report={report}/></dd></div>
+      <div><dt>项目地址</dt><dd><a className="creator-link" href={project} target="_blank" rel="noopener noreferrer" onClick={event=>{
+        if(!isTauri())return;
+        event.preventDefault();void invoke('open_project_release',{url:project}).catch(error=>report(String(error)));
+      }}><Github size={17} aria-hidden="true"/>Kylin93CN/xfy-desktop</a></dd></div>
     </dl>
   </section>;
 }

@@ -18,7 +18,8 @@ import numpy as np
 
 from services.agent.animations import AnimationLibrary, DSH_DOWNLOAD_URL
 from services.agent.voice.local_asr import LocalASR
-from services.diagnostics import DiagnosticFailure
+from services.agent.providers.base import AgentResponse
+from services.diagnostics import DiagnosticFailure, remember_reason
 from services.mvp.app import create_app
 from services.mvp.bundles import ASR_FILES, TTS_FILES, CancelledImport, activate_bundle, extraction_path, install_archive
 from services.mvp.models import Settings, Voice
@@ -342,6 +343,67 @@ class DesktopApiTests(unittest.TestCase):
                 accepted=client.post('/v1/support/diagnostics',json=report)
                 self.assertEqual(accepted.json(),{'id':'0'*36})
                 response.assert_awaited_with('POST','https://test.invalid/upload',payload=report)
+
+    def test_support_sends_only_selected_log_snapshots_with_confirmation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            backend=root/'.runtime/backend.log'
+            asr=root/'.runtime/asr-state/service.log'
+            asr.parent.mkdir(parents=True)
+            backend.write_text('后台错误','utf-8')
+            asr.write_text('FunASR 本次错误','utf-8')
+            app=create_app(data=root/'data')
+            app.state.runtime.root=root
+            remember_reason(app.state.runtime.db,'ASR_DLL','funasr')
+            remote=AsyncMock(return_value={'id':'0'*36,'attachment_count':2})
+            with patch.dict('os.environ',{'XFY_DIAGNOSTICS_URL':'https://test.invalid/v1/diagnostics'}), \
+                    patch('services.mvp.support.request_json',remote), TestClient(app) as client:
+                self.assertEqual(client.get('/v1/support/diagnostics').status_code,401)
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                preview=client.get('/v1/support/diagnostics').json()
+                remote.assert_not_awaited()
+                self.assertEqual([file['name'] for file in preview['attachments']],['backend.log','service.log'])
+                selected=preview['attachments'][1]
+                asr.write_text('预览后才更新的信息','utf-8')
+                files=[{key:selected[key] for key in ('name','content')},
+                       {'name':'manual.txt','content':base64.b64encode(b'manual\n').decode('ascii')}]
+                report=preview['report']
+                self.assertEqual(client.post('/v1/support/diagnostics',json={**report,'attachments':files}).status_code,200)
+                remote.assert_awaited_once_with('POST','https://test.invalid/v1/diagnostics/with-attachments',
+                                                payload={**report,'attachments':files})
+                self.assertEqual(base64.b64decode(files[0]['content']).decode(),'FunASR 本次错误')
+                self.assertEqual(client.post('/v1/support/diagnostics',json={**report,'attachments':[
+                    {'name':'../outside.log','content':'YQ=='}]}).status_code,422)
+
+    def test_duet_alternates_roles_keeps_topic_context_and_stops(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app=create_app(data=temporary)
+            runtime=app.state.runtime
+            replies=AsyncMock(side_effect=[AgentResponse(f'发言 {index}',[]) for index in range(1,6)])
+            with patch.object(runtime.provider,'key',return_value='configured'), \
+                    patch.object(runtime.provider,'chat',replies), patch.object(runtime,'speak',AsyncMock()) as speak, TestClient(app) as client:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                pair=['default',BUILTIN_DOUBAO]
+                self.assertEqual(client.post('/v1/chat/duet',json={'roles':['default','default'],'topic':'测试','rounds':2}).status_code,400)
+                self.assertEqual(client.post('/v1/chat/duet',json={'roles':pair,'topic':'周末计划','rounds':2}).status_code,200)
+                for _ in range(60):
+                    session=client.get('/v1/state').json()['duet']
+                    if session and session['status']=='done':break
+                    time.sleep(.02)
+                self.assertEqual(session['status'],'done')
+                self.assertEqual([row['role_id'] for row in session['turns']],pair*2)
+                self.assertEqual(speak.await_count,4)
+                prompt=json.loads(replies.await_args_list[1].args[0][-1]['content'])
+                self.assertEqual(prompt['话题'],'周末计划')
+                self.assertEqual(prompt['已说过的台词'][0]['台词'],'发言 1')
+                self.assertEqual(client.get('/v1/history/default').json(),[])
+                async def wait_for_stop(*_):await asyncio.sleep(20)
+                speak.side_effect=wait_for_stop
+                self.assertEqual(client.post('/v1/chat/duet',json={'roles':pair,'topic':'第二轮测试','rounds':2}).status_code,200)
+                self.assertEqual(client.post('/v1/stop').status_code,200)
+                stopped=client.get('/v1/state').json()
+                self.assertEqual(stopped['duet']['status'],'stopped')
+                self.assertIsNone(stopped['run_id'])
 
     def test_diagnostic_preview_shows_specific_mic_asr_and_import_reasons(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -11,6 +11,7 @@ type Tone='quiet'|'ready'|'pending'|'busy';
 type Environment={python:string;bits:32|64;bundled_python:boolean;webview2?:string|null;windows_voice:boolean;default_animations:number;available_defaults:number};
 type InstallFocus={component:'funasr'|'voice-packs'|'sovits'|'training'};
 const upstreamAnimations='https://codeload.github.com/MerZlin/dsh-pet-indesktop/zip/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e';
+const quarkAnimations='https://pan.quark.cn/s/6fe39d7dd951';
 const serviceStates={stopped:'已安装 · 已关闭',starting:'正在启动',running:'运行中',stopping:'正在关闭'};
 
 function InstallRow({name,description,status,tone='quiet',icon:Icon,id,children}:{
@@ -36,7 +37,7 @@ export default function InstallCenter({state,connected,focus,roleId,onPackImport
   const [checking,setChecking]=useState(true),[environmentError,setEnvironmentError]=useState('');
   const [installingWebview,setInstallingWebview]=useState(false);
   const [working,setWorking]=useState(''),[resetError,setResetError]=useState('');
-  const [downloadAddress,setDownloadAddress]=useState(false);
+  const [downloadAddress,setDownloadAddress]=useState('');
   const [packRole,setPackRole]=useState('default'),[packFile,setPackFile]=useState<File>();
   const [packBusy,setPackBusy]=useState(false),[packError,setPackError]=useState('');
   const packDialog=useRef<HTMLDialogElement>(null),packInput=useRef<HTMLInputElement>(null);
@@ -104,10 +105,11 @@ export default function InstallCenter({state,connected,focus,roleId,onPackImport
     else window.open(url,'_blank','noopener,noreferrer');
   }
 
-  function openAnimationsDownload(){
-    setDownloadAddress(true);
-    if(native)void api('/animations/open-download','POST').catch(()=>report('浏览器未能打开。可复制下方下载地址。'));
-    else window.open(upstreamAnimations,'_blank','noopener,noreferrer');
+  function openAnimationsDownload(url:string){
+    setDownloadAddress(url);
+    if(url===quarkAnimations)openDownload(url);
+    else if(native)void api('/animations/open-download','POST').catch(()=>report('浏览器未能打开。可复制下方下载地址。'));
+    else window.open(url,'_blank','noopener,noreferrer');
   }
 
   async function importAnimationPack(){
@@ -223,7 +225,8 @@ export default function InstallCenter({state,connected,focus,roleId,onPackImport
         <InstallRow icon={Film} name="内置角色动画" description={environment?`${environment.available_defaults} / ${environment.default_animations} 段内置动画可用`:'桌宠状态动画，可按角色导入更多动作'}
           status={environment?(environment.default_animations>0&&environment.available_defaults===environment.default_animations?'可用':'可导入'):unknown}
           tone={environment&&environment.available_defaults>0?'ready':'quiet'}>
-          <button type="button" onClick={openAnimationsDownload}><Download size={15}/>下载更多</button>
+          <button type="button" onClick={()=>openAnimationsDownload(upstreamAnimations)}><Download size={15}/>GitHub 下载</button>
+          <button type="button" onClick={()=>openAnimationsDownload(quarkAnimations)}><Download size={15}/>夸克下载</button>
           <button type="button" className="voice-select" disabled={!connected||!state?.roles.length} onClick={()=>{
             setPackRole(roleId??state?.roles[0]?.id??'default');setPackError('');setPackFile(undefined);
             if(packInput.current)packInput.current.value='';
@@ -243,7 +246,7 @@ export default function InstallCenter({state,connected,focus,roleId,onPackImport
         </InstallRow>
         <InstallRow icon={Boxes} name="聊天记录与记忆图谱" description="本机保存，支持备份导入和导出" status="内置" tone="ready"/>
       </div>
-      {downloadAddress&&<label>动画 ZIP 下载地址<input readOnly value={upstreamAnimations} onFocus={event=>event.currentTarget.select()}/></label>}
+      {downloadAddress&&<label>动画 ZIP 下载地址<input readOnly value={downloadAddress} onFocus={event=>event.currentTarget.select()}/></label>}
     </section>}
 
     <dialog className="permission-dialog" ref={resetDialog} aria-labelledby="voice-reset-title" onCancel={event=>{if(working)event.preventDefault();}}>

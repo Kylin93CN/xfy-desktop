@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from uuid import uuid4
 import wave
 
@@ -161,7 +162,7 @@ class VoiceJobs:
                     reason = import_reason(error)
                     remember_reason(self.runtime.db, reason, self.current.get('engine') or 'voice')
                     if not isinstance(error, DiagnosticFailure):message = reason_message(reason)
-                self.current = {**self.current, 'state':'error', 'message':message}
+                self.current = {**self.current, 'state':'error', 'message':message, 'failed_at':time.time()}
 
         self.task = asyncio.create_task(execute())
         return self.current

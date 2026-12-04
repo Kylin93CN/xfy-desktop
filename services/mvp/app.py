@@ -57,6 +57,12 @@ class Text(StrictModel):
     text: str = Field(min_length=1,max_length=800)
 
 
+class Duet(StrictModel):
+    roles: tuple[str,str]
+    topic: str = Field(min_length=1,max_length=800)
+    rounds: int = Field(default=3,ge=1,le=8)
+
+
 class VoicePreview(Text):
     engine: VoiceEngine | None = None
     edge_name: EdgeVoiceName | None = None
@@ -301,7 +307,7 @@ def create_app(root=ROOT, data=None):
         return support.preview(runtime)
 
     @app.post('/v1/support/diagnostics')
-    async def upload_diagnostics(body: support.DiagnosticReport):
+    async def upload_diagnostics(body: support.DiagnosticSubmission):
         return await support.upload(body)
 
     @app.post('/v1/support/microphone')
@@ -330,6 +336,10 @@ def create_app(root=ROOT, data=None):
         if not body.text.strip():
             raise ValueError('请输入消息。')
         return await runtime.chat(body.role_id,body.text.strip())
+
+    @app.post('/v1/chat/duet')
+    async def chat_duet(body: Duet):
+        return await runtime.duet(body.roles,body.topic.strip(),body.rounds)
 
     @app.get('/v1/history/{role_id}')
     async def history(role_id: str):
@@ -634,7 +644,11 @@ def create_app(root=ROOT, data=None):
             if body.custom_id and not any(voice['id'] == body.custom_id for voice in runtime.portable.custom_voices()):
                 raise ValueError('所选音色不存在，请重新选择。')
             role.voice.custom_id = body.custom_id
-        result=await runtime.speech(role,body.text.strip(),body.engine,body.edge_name)
+        try:
+            result=await runtime.speech(role,body.text.strip(),body.engine,body.edge_name)
+        except Exception as error:
+            runtime.note_voice_failure(body.engine or role.voice.provider,error)
+            raise
         return Response(result.audio,media_type=result.mime_type)
 
     @app.post('/v1/tts/train')

@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from "react";
-import {Bot,ChevronRight,CircleHelp,Fish,Film,House,Mic,MicOff,Monitor,Orbit,MessagesSquare,PackagePlus,Plus,Radio,Settings2,Square,Volume2,X} from "lucide-react";
+import {Bot,Camera,ChevronRight,CircleHelp,Fish,Film,House,Mic,MicOff,Monitor,Orbit,MessagesSquare,PackagePlus,Plus,Radio,Settings2,Square,Volume2,X} from "lucide-react";
 import {invoke,isTauri} from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
 import {getCurrentWindow} from "@tauri-apps/api/window";
@@ -7,6 +7,7 @@ import {api} from "./api";
 import {useAppearance,type Theme} from "./appearance";
 import BackupActions from "./BackupActions";
 import {useDesktopConnection} from "./desktopConnection";
+import DuetConversation from "./DuetConversation";
 import HomeOverview from "./HomeOverview";
 import InstallCenter from "./InstallCenter";
 import MemoryGraphPanel from "./MemoryGraphPanel";
@@ -14,7 +15,7 @@ import Microphone from "./Microphone";
 import {MicrophoneDialog,useMicrophoneAccess} from "./microphoneAccess";
 import {About,Animations,Preferences,Roles,useClips} from "./Panels";
 import {DiagnosticsUpload} from "./SupportControls";
-import {RoleAvatar} from "./RoleAvatar";
+import {RoleAvatar,RoleAvatarEditor} from "./RoleAvatar";
 import {phases,type Role,type Snapshot} from "./types";
 import VoiceCenter from "./VoiceCenter";
 
@@ -22,7 +23,7 @@ const sections=[
   {id:"home",title:"首页",description:"查看桌面角色，预览动作和语音配置。",Icon:House},
   {id:"roles",title:"角色与桌面",description:"管理桌面伙伴、人设和动画状态。",Icon:Bot},
   {id:"animations",title:"动画资源",description:"导入角色的动画，预览并管理文件。",Icon:Film},
-  {id:"chat",title:"对话",description:"选择一个角色，查看聊天记录或开始对话。",Icon:MessagesSquare},
+  {id:"chat",title:"对话",description:"和角色聊天，或给两个角色一个话题，让他们互相交流。",Icon:MessagesSquare},
   {id:"memory",title:"记忆图谱",description:"查看小肥鱼在本机积累的记忆和最近召回的内容。",Icon:Orbit},
   {id:"voice",title:"语音与模型",description:"试听角色音色、训练和应用新音色。",Icon:Volume2},
   {id:"install",title:"一键安装",description:"检测本机环境，安装或管理所需组件。",Icon:PackagePlus},
@@ -100,6 +101,9 @@ export default function App() {
     return sections.find(item=>item.id===page)?.id??'home';
   });
   const [state,setState]=useState<Snapshot>();
+  const [chatMode,setChatMode]=useState<'single'|'duet'>('single');
+  const [avatarEditing,setAvatarEditing]=useState('');
+  const avatarDialog=useRef<HTMLDialogElement>(null);
   const [destination,setDestination]=useState<{component:ComponentTarget}>();
   const theme=useAppearance(state?.settings.appearance,setNativeTheme);
   const [connected,setConnected]=useState(false);
@@ -174,6 +178,7 @@ export default function App() {
     if(type==='state'){setState(payload);return;}
     if(type==='frame')setState(value=>value&&({...value,frames:{...value.frames,[payload.role_id]:payload}}));
     if(type==='run'){stopSound();setState(value=>value&&({...value,run_id:payload.id,frames:payload.id?value.frames:{}}));}
+    if(type==='duet')setState(value=>value&&({...value,duet:payload}));
     if(type==='audio')play(payload);
     if(type==='asr')setState(value=>value&&({...value,asr_history:payload}));
     if(type==='asr.conversation')setState(value=>value&&({...value,active_role:payload.role_id}));
@@ -188,6 +193,7 @@ export default function App() {
   useEffect(()=>stopSound,[stopSound]);
   useEffect(()=>{localStorage.setItem('xfy-microphone',mic?'on':'off');},[mic]);
   const role=state?.roles.find(item=>item.id===selected)??state?.roles[0];
+  const avatarRole=state?.roles.find(item=>item.id===avatarEditing);
   const activeScalePreview=section==='roles'&&scalePreview?.roleId===role?.id?scalePreview:undefined;
   useEffect(()=>{
     if(!state||!isTauri())return;
@@ -234,10 +240,15 @@ export default function App() {
       <nav aria-label="功能">{sections.map(({id,title,Icon})=><button key={id} aria-current={section===id?'page':undefined} onClick={()=>navigate(id)}>
         <Icon size={18} strokeWidth={1.8}/><span>{title}</span>{section===id&&<ChevronRight className="nav-arrow" size={15}/>}</button>)}</nav>
       {section!=='home'&&section!=='install'&&<div className="role-picker"><h2>桌面角色</h2>
-        {state?.roles.map(item=><button key={item.id} aria-pressed={item.id===role?.id} onClick={()=>setSelected(item.id)}>
-          <span className="role-avatar"><RoleAvatar id={item.id} src={state.avatars?.[item.id]} fallback={<Fish size={16}/>}/></span><span><strong>{item.persona.identity.name}</strong>
-            <small>{item.visible?(phases[state.frames[item.id]?.phase]??"显示中"):"已隐藏"}</small></span>
-        </button>)}
+        {state?.roles.map(item=><div className="role-picker-row" key={item.id} data-selected={item.id===role?.id}>
+          <button className="role-picker-avatar" type="button" aria-label={`修改${item.persona.identity.name}的头像`} title={`修改${item.persona.identity.name}的头像`} onClick={()=>{
+            setAvatarEditing(item.id);avatarDialog.current?.showModal();
+          }}><span className="role-avatar"><RoleAvatar id={item.id} src={state.avatars?.[item.id]} fallback={<Fish size={16}/>}/></span><Camera size={13} aria-hidden="true"/></button>
+          <button className="role-picker-select" type="button" aria-label={`选择${item.persona.identity.name}`} aria-pressed={item.id===role?.id} onClick={()=>setSelected(item.id)}>
+            <span><strong>{item.persona.identity.name}</strong><small>{item.visible?(phases[state.frames[item.id]?.phase]??"显示中"):"已隐藏"}</small></span>
+            <ChevronRight size={14} aria-hidden="true"/>
+          </button>
+        </div>)}
       </div>}
       <footer className="sidebar-foot">
         <Monitor size={16}/><span>Windows 桌面端</span>
@@ -284,7 +295,12 @@ export default function App() {
           {section==='roles'&&<Roles key={role.id} role={role} avatar={state.avatars?.[role.id]} localVoice={localVoice} clips={clips} report={report}
             onSelect={setSelected} onScalePreview={previewScale}/>}
           {section==='animations'&&<Animations key={role.id} role={role} clips={clips} categories={categories} report={report} refresh={()=>refreshClips(value=>value+1)}/>}
-          {section==='chat'&&<section className="card">
+          {section==='chat'&&<section className="card stack">
+            <div className="chat-modes" role="group" aria-label="对话模式">
+              <button type="button" aria-pressed={chatMode==='single'} onClick={()=>setChatMode('single')}>单角色聊天</button>
+              <button type="button" aria-pressed={chatMode==='duet'} onClick={()=>setChatMode('duet')}>双角色对话</button>
+            </div>
+            {chatMode==='duet'?<DuetConversation state={state} defaultRole={role.id} report={report}/>:<>
             <div className="section-head">
               <label className="chat-role">聊天角色<select value={role.id} onChange={event=>setSelected(event.target.value)}>
                 {state.roles.map(item=><option key={item.id} value={item.id}>{item.persona.identity.name}</option>)}
@@ -293,6 +309,7 @@ export default function App() {
                 target={role.persona.identity.name} report={report}/>
             </div>
             <Conversation key={role.id} role={role} state={state} revision={chatRevision} report={report}/>
+            </>}
           </section>}
           {section==='memory'&&<><div className="section-head memory-controls">
             <label className="switch"><input type="checkbox" checked={state.auto_memory} onChange={event=>
@@ -325,6 +342,13 @@ export default function App() {
         <div className="actions"><button type="button" onClick={()=>addDialog.current?.close()}>取消</button>
           <button className="primary" disabled={adding||!newName.trim()}>{adding?'正在新增':'添加角色'}</button></div>
       </form>
+    </dialog>
+    <dialog ref={avatarDialog} className="permission-dialog" aria-labelledby="sidebar-avatar-title" onClose={()=>setAvatarEditing('')}>
+      {avatarRole&&<div className="stack">
+        <h2 id="sidebar-avatar-title">修改{avatarRole.persona.identity.name}的头像</h2>
+        <RoleAvatarEditor key={avatarRole.id} id={avatarRole.id} src={state?.avatars?.[avatarRole.id]} report={report} onSaved={()=>avatarDialog.current?.close()}/>
+        <div className="actions"><button type="button" onClick={()=>avatarDialog.current?.close()}>关闭</button></div>
+      </div>}
     </dialog>
     <MicrophoneDialog open={microphone.asking} answer={microphone.answer}/>
   </div>;

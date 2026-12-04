@@ -55,6 +55,8 @@ class Runtime(Dialogue):
         self.paused = False
         self.run_id = None
         self.task = None
+        self.duet_session = None
+        self.latest_runtime_failure = (0, None)
         self.playback = None
         self.frames = {}
         self.asr_history = []
@@ -342,7 +344,8 @@ class Runtime(Dialogue):
         return {**common,'settings':self.settings().model_dump(),'local_voice_supported':self.local_voice_supported,
                 'avatars':{role.id:url for role in roles if (url := self.avatar_url(role.id))},
                 'asr_installed':self.local_voice_supported and self.asr.installed(),'asr_history':self.asr_history,
-                'notices':self.notices,'key_configured':bool(self.provider.key()),'auto_memory':self.db.get('auto_memory',True)}
+                'notices':self.notices,'key_configured':bool(self.provider.key()),'auto_memory':self.db.get('auto_memory',True),
+                'duet':self.duet_session}
 
     async def emit(self, kind, payload):
         for queue in tuple(self.clients):
@@ -395,6 +398,7 @@ class Runtime(Dialogue):
             try:
                 audio = await self.speech(role,text[:800])
             except Exception as error:
+                self.note_voice_failure(role.voice.provider,error)
                 await self.notice(str(error) if isinstance(error,ValueError) else '语音合成失败，请检查音色和运行环境。')
         await self.frame(identifier,'speaking',text)
         if audio and audio.audio:
@@ -413,6 +417,11 @@ class Runtime(Dialogue):
         else:
             await asyncio.sleep(1.2 if wake_reply else self.settings().bubble_seconds)
         await self.frame(identifier,'idle')
+
+    def note_voice_failure(self, provider, error):
+        engine={'breeze':'breeze','gpt_sovits':'sovits'}.get(provider)
+        self.latest_runtime_failure=(time.time(),engine)
+        LOG.warning('Voice synthesis failed for %s: %s',provider,type(error).__name__)
 
     async def stop(self):
         task=self.task
@@ -436,6 +445,7 @@ class Runtime(Dialogue):
             except asyncio.CancelledError:
                 raise
             except Exception as error:
+                self.latest_runtime_failure=(time.time(),None)
                 if isinstance(error, ProviderError):
                     code = {'auth_failed':'DIALOGUE_AUTH', 'quota_exhausted':'DIALOGUE_BALANCE',
                             'rate_limited':'DIALOGUE_RATE_LIMIT', 'network_error':'DIALOGUE_NETWORK',
@@ -535,6 +545,49 @@ class Runtime(Dialogue):
                 await self.emit('memory.updated',{'role_id':identifier})
             await self.emit('message',{'role_id':identifier,'text':answer})
             await self.speak(identifier,answer)
+        return await self.start(operation)
+
+    async def duet(self, participants, topic, rounds):
+        if participants[0]==participants[1]:
+            raise ValueError('请选择两个不同的角色。')
+        if not topic or SECRET.search(topic):
+            raise ValueError('请输入话题，请勿在话题中填写 API Key 等凭据。')
+        roles=[self.role(identifier) for identifier in participants]
+        if self.run_id:
+            raise ValueError('请先结束当前对话。')
+        if not self.provider.key():
+            raise ValueError('请在「设置与日志」保存 DeepSeek API Key。')
+
+        async def operation():
+            turns=[]
+            session={'id':self.run_id,'topic':topic,'roles':participants,'rounds':rounds,'status':'running'}
+
+            async def publish(**changes):
+                session.update(changes)
+                self.duet_session={**session,'turns':list(turns)}
+                await self.emit('duet',self.duet_session)
+
+            try:
+                await publish()
+                for index in range(rounds*2):
+                    speaker, partner=roles[index%2], roles[1-index%2]
+                    await publish(speaker=speaker.id)
+                    await self.frame(partner.id,'listening')
+                    await self.frame(speaker.id,'thinking')
+                    exchange={'对话对象':partner.persona.identity['name'], '已说过的台词':[
+                        {'角色':turn['name'],'台词':turn['text']} for turn in turns]}
+                    answer=await self.generate(speaker.id,topic,exchange=exchange)
+                    turns.append({'role_id':speaker.id,'name':speaker.persona.identity['name'],'text':answer})
+                    await publish()
+                    await self.speak(speaker.id,answer)
+                await publish(status='done',speaker=None)
+            except asyncio.CancelledError:
+                await publish(status='stopped',speaker=None)
+                raise
+            except Exception:
+                await publish(status='error',speaker=None)
+                raise
+
         return await self.start(operation)
 
     def refresh_listening(self):

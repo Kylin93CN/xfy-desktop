@@ -170,7 +170,8 @@ fn open_project_release(url: String) -> Result<(), String> {
     let path = parsed.path().to_ascii_lowercase();
     let allowed = match parsed.host_str() {
         Some("images.520ai.tech") => path.starts_with("/xfy-desktop/"),
-        Some("github.com") => path == "/kylin93cn/xfy-desktop/releases" || path.starts_with("/kylin93cn/xfy-desktop/releases/"),
+        Some("github.com") => path == "/kylin93cn/xfy-desktop" || path == "/kylin93cn/xfy-desktop/releases"
+            || path.starts_with("/kylin93cn/xfy-desktop/releases/"),
         _ => false,
     };
     if !allowed || parsed.scheme() != "https" || !parsed.username().is_empty()

@@ -1,21 +1,29 @@
 """Explicit diagnostic uploads and HTTPS release checks."""
 
+from base64 import b64decode, b64encode
+from binascii import Error as InvalidBase64
 import json
 import os
 from pathlib import Path
 import re
+import tempfile
+import time
 from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
 from pydantic import Field, field_validator
 
-from services.diagnostics import COMPONENTS, REASONS, RECENT_KEY, RECENT_LIMIT
+from services.diagnostics import COMPONENTS, REASONS, RECENT_KEY, RECENT_LIMIT, LATE_REASON_KEY
 from .bundles import read_json
 from .models import StrictModel
 
 MAX_REPLY = 16 * 1024
 MAX_LOG_TAIL = 128 * 1024
+MAX_ATTACHMENTS = 4
+MAX_ATTACHMENT_BYTES = 1024 * 1024
+MAX_ENCODED_ATTACHMENT = 4 * ((MAX_ATTACHMENT_BYTES + 2) // 3)
+LOG_NAME = re.compile(r'[^\x00-\x1f\x7f/\\:<>"|?*]{1,110}\.(log|txt|out|err|jsonl?)',re.I)
 EVENTS = {
     'dialogue_errors': ('Dialogue failed', 'DIALOGUE_FAILED'),
     'voice_import_errors': ('Local import failed', 'VOICE_IMPORT_FAILED'),
@@ -60,6 +68,32 @@ class DiagnosticReport(StrictModel):
         if any(code not in ERROR_CODES for code in codes):
             raise ValueError('诊断报告含未知错误码。')
         return list(dict.fromkeys(codes))
+
+
+class LogAttachment(StrictModel):
+    name: str = Field(max_length=116)
+    content: str = Field(min_length=4, max_length=MAX_ENCODED_ATTACHMENT)
+
+    @field_validator('name')
+    @classmethod
+    def valid_name(cls, name):
+        if not LOG_NAME.fullmatch(name):raise ValueError('请选择有效的日志文件名。')
+        return name
+
+    @field_validator('content')
+    @classmethod
+    def valid_content(cls, content):
+        try:
+            size = len(b64decode(content, validate=True))
+        except (InvalidBase64, ValueError):
+            raise ValueError('日志附件格式无效。') from None
+        if not 1 <= size <= MAX_ATTACHMENT_BYTES:
+            raise ValueError('单个日志附件需小于或等于 1 MB。')
+        return content
+
+
+class DiagnosticSubmission(DiagnosticReport):
+    attachments: list[LogAttachment] = Field(default_factory=list,max_length=MAX_ATTACHMENTS)
 
 
 class Release(StrictModel):
@@ -134,13 +168,51 @@ async def check_updates(root, *, current=None, x86=False):
             'notes': release.notes, 'url': download}
 
 
-def log_tail(path):
+def log_tail_bytes(path):
     try:
         with path.open('rb') as file:
-            file.seek(max(0, file.seek(0, 2) - MAX_LOG_TAIL))
-            return file.read(MAX_LOG_TAIL).decode('utf-8', errors='replace')
+            offset=max(0,file.seek(0,2)-MAX_LOG_TAIL)
+            file.seek(offset)
+            content=file.read(MAX_LOG_TAIL)
+            boundary=content.find(b'\n',0,4096) if offset else -1
+            return content[boundary+1:],bool(offset)
     except OSError:
-        return ''
+        return b'',False
+
+
+def log_tail(path):
+    return log_tail_bytes(path)[0].decode('utf-8',errors='replace')
+
+
+def suggested_logs(runtime, job, reasons):
+    sources=[(runtime.root/'.runtime/backend.log','后台运行日志',None)]
+    latest=runtime.db.get(LATE_REASON_KEY,0)
+    failed_at,voice_engine=runtime.latest_runtime_failure
+    job_failure=job.get('failed_at',0) if job.get('state')=='error' else 0
+    if job.get('kind')=='train' and job_failure>=max(latest,failed_at) and job_failure:
+        if re.fullmatch('[a-f0-9]{32}',job['id']):
+            training=runtime.data/'tts/training'/job['id']
+            sources.extend((path,'本次音色训练',None) for path in sorted(training.glob('*.log'),key=lambda path:path.name!='train.log'))
+    elif failed_at>max(latest,job_failure) and voice_engine:
+        package=runtime.portable.installed().get(voice_engine)
+        if package:sources.append((package['path']/'xfy-voice.log','本地语音合成',None))
+    elif latest>=max(failed_at,job_failure) and reasons and reasons[0].component=='funasr' and reasons[0].code.startswith('ASR_'):
+        sources.append((runtime.root/'.runtime/asr-state/service.log','FunASR 服务',None))
+    if not any((latest,failed_at,job_failure)):
+        locations=[Path(tempfile.gettempdir())]
+        if appdata:=os.getenv('LOCALAPPDATA'):
+            locations.insert(0,Path(appdata))
+        sources.extend((base/'XiaoFeiYu Desktop/startup-error.log','最近的程序启动错误',time.time()-900) for base in locations)
+
+    for path,label,newer_than in sources:
+        try:
+            if newer_than and path.stat().st_mtime < newer_than:continue
+        except OSError:
+            continue
+        content, excerpt=log_tail_bytes(path)
+        if content and LOG_NAME.fullmatch(path.name):
+            yield {'name':path.name,'bytes':len(content),'content':b64encode(content).decode('ascii'),
+                   'label':label,'excerpt':excerpt}
 
 
 def recent_error_codes(raw):
@@ -165,7 +237,8 @@ def preview(runtime):
         error_codes=recent_error_codes(raw), reasons=runtime.db.get(RECENT_KEY,[]),
         **{key:raw.count(phrase) for key, (phrase, _) in EVENTS.items()})
     reasons = [{'code':item.code, 'component':COMPONENTS[item.component], **REASONS[item.code]} for item in report.reasons]
-    return {'report':report.model_dump(), 'reasons':reasons,
+    attachments=list(suggested_logs(runtime,job,report.reasons))[:MAX_ATTACHMENTS]
+    return {'report':report.model_dump(), 'reasons':reasons,'attachments':attachments,
             'upload_available':bool(setting('diagnostics_url','XFY_DIAGNOSTICS_URL'))}
 
 
@@ -174,14 +247,25 @@ async def upload(report: DiagnosticReport):
     if not url:
         raise ValueError('日志接收地址尚未配置。')
     try:
-        response = await request_json('POST', url, payload=report.model_dump())
+        payload=report.model_dump(exclude={'attachments'})
+        if attachments:=getattr(report,'attachments',None):
+            payload['attachments']=[item.model_dump() for item in attachments]
+            endpoint=urlsplit(url)
+            url=endpoint._replace(path=endpoint.path.rstrip('/')+'/with-attachments').geturl()
+        response = await request_json('POST', url, payload=payload)
     except httpx.HTTPStatusError as error:
         if error.response.status_code == 429:
             raise ValueError('上传过于频繁，请稍后再试。') from error
+        if error.response.status_code == 413:
+            raise ValueError('服务器拒绝了附件大小，请减少附件后重试。') from error
+        if error.response.status_code == 404 and attachments:
+            raise ValueError('日志接收端还未启用附件上传。取消勾选附件后仍可上传摘要。') from error
         raise ValueError('日志接收服务未完成上传，请稍后重试。') from error
     except (httpx.HTTPError, ValueError) as error:
         raise ValueError('无法确认日志上传结果，请稍后重试。') from error
     receipt = response.get('id') if isinstance(response, dict) else None
     if not isinstance(receipt, str) or not re.fullmatch(r'[0-9a-f-]{36}', receipt):
         raise ValueError('日志接收服务没有返回有效编号。')
+    if attachments and response.get('attachment_count')!=len(attachments):
+        raise ValueError('服务器未确认收到所有附件，请重试。')
     return {'id':receipt}
