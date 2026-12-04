@@ -20,7 +20,7 @@ from services.agent.animations import AnimationLibrary, DSH_DOWNLOAD_URL
 from services.agent.voice.local_asr import LocalASR
 from services.diagnostics import DiagnosticFailure
 from services.mvp.app import create_app
-from services.mvp.bundles import ASR_FILES, TTS_FILES, CancelledImport, activate_bundle, install_archive
+from services.mvp.bundles import ASR_FILES, TTS_FILES, CancelledImport, activate_bundle, extraction_path, install_archive
 from services.mvp.models import Settings, Voice
 from services.mvp.runtime import BUILTIN_DOUBAO
 
@@ -179,19 +179,36 @@ class OfflineImportTests(unittest.TestCase):
             self.assertEqual((engine,fingerprint),('breeze',digest))
 
     def test_funasr_archive_is_imported_into_the_asr_store(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary)
+        temp_root=Path(tempfile.gettempdir())
+        with tempfile.TemporaryDirectory(dir=extraction_path(temp_root)) as temporary:
+            root=temp_root/Path(temporary).name
             path=root/'funasr.zip'
+            asr_store=root/'an-app-installed-inside-the-desktop-folder'/'data/asr'
+            deep_member=('runtime/Lib/site-packages/modelscope/msdatasets/dataset_cls/custom_datasets/'
+                         'image_quality_assessment_degradation/image_quality_assessment_degradation_dataset.py')
             with ZipFile(path,'w') as archive:
-                for name in ASR_FILES:
+                for name in (*ASR_FILES, deep_member):
                     archive.writestr(f'offline/{name}','fixture')
             digest=hashlib.sha256(path.read_bytes()).hexdigest()
             catalog={digest:{'engine':'funasr','root':'offline','bytes':path.stat().st_size}}
-            engine, fingerprint, _=install_archive(path,root/'tts',lambda *_:None,lambda:False,catalog,asr_store=root/'asr')
+            open_path=Path.open
+
+            def open_with_legacy_limit(file, *args, **kwargs):
+                if os.name=='nt' and len(str(file))>=260 and not str(file).startswith('\\\\?\\'):
+                    raise FileNotFoundError(2, 'Windows path exceeds MAX_PATH', str(file))
+                return open_path(file, *args, **kwargs)
+
+            with patch.object(Path,'open',open_with_legacy_limit):
+                engine, fingerprint, _=install_archive(path,root/'tts',lambda *_:None,lambda:False,catalog,asr_store=asr_store)
             self.assertEqual((engine,fingerprint),('funasr',digest))
-            target=root/'asr/bundles/funasr'/digest[:16]
+            target=asr_store/'bundles/funasr'/digest[:16]
             self.assertEqual((target/'.verified').read_text('ascii'),digest)
             self.assertTrue((target/'models/funasr/final/model.pt').is_file())
+            deep_file=target/deep_member
+            if os.name=='nt':
+                self.assertGreaterEqual(len(str(deep_file)),260)
+            self.assertEqual(extraction_path(deep_file).read_text('ascii'),'fixture')
+            self.assertEqual(list(target.parent.glob('extract-*')),[])
             self.assertFalse((root/'tts').exists())
 
     def import_payload(self, directory, extra=None, cancelled=lambda: False):
@@ -218,6 +235,8 @@ class OfflineImportTests(unittest.TestCase):
             root = Path(temporary)
             with self.assertRaisesRegex(ValueError, '无效文件路径'):
                 self.import_payload(root, 'offline/../escape.txt')
+            with self.assertRaisesRegex(ValueError, '保留文件名'):
+                self.import_payload(root, 'offline/runtime/COM3.txt')
             with self.assertRaises(CancelledImport):
                 self.import_payload(root, cancelled=lambda: True)
             self.assertEqual(list(root.rglob('.verified')), [])
@@ -351,6 +370,31 @@ class DesktopApiTests(unittest.TestCase):
                     {'code':'MIC_DENIED','component':'mic'}])
                 self.assertIn('加载',preview['reasons'][1]['stage'])
                 self.assertNotIn('not-for-upload.zip',json.dumps(preview))
+
+    @unittest.skipUnless(os.name=='nt', 'Windows path limit')
+    def test_funasr_extraction_path_error_is_reported_without_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            archive_path=root/'funasr.zip'
+            with ZipFile(archive_path,'w') as archive:
+                for name in ASR_FILES:
+                    archive.writestr(f'FunASR-Windows-x64-CPU/{name}','fixture')
+            failed_path=str(root/('x'*120)/('y'*160)/'private-funasr-file.py')
+            error=FileNotFoundError(2,'Paths longer than MAX_PATH',failed_path)
+            with patch('services.mvp.bundles.extract_voice_bundle',side_effect=error), TestClient(create_app(data=root/'data')) as client:
+                client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
+                job=client.post('/v1/tts/import',json={'engine':'funasr','path':str(archive_path)})
+                self.assertEqual(job.status_code,200)
+                for _ in range(40):
+                    status=client.get('/v1/tts/status').json()['job']
+                    if status['state']!='running':break
+                    time.sleep(.025)
+                self.assertEqual(status['state'],'error')
+                self.assertIn('安装路径过长',status['message'])
+                preview=client.get('/v1/support/diagnostics').json()
+                self.assertEqual(preview['report']['reasons'],[{'code':'IMPORT_PATH_LONG','component':'funasr'}])
+                self.assertIn('解压语音包',preview['reasons'][0]['stage'])
+                self.assertNotIn('private-funasr-file.py',json.dumps(preview))
 
     def test_asr_startup_classifies_only_this_process_log(self):
         with tempfile.TemporaryDirectory() as temporary:

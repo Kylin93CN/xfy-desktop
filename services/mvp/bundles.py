@@ -3,8 +3,9 @@ from datetime import datetime
 import hashlib
 import io
 import json
+import ntpath
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shutil
 import socket
@@ -63,6 +64,7 @@ def local_file(value, suffix):
 
 def safe_members(archive, root):
     seen = set()
+    is_reserved = getattr(ntpath, 'isreserved', lambda name: PureWindowsPath(name).is_reserved())
     for entry in archive.infolist():
         name = entry.filename
         if name == root + '/' and entry.is_dir():
@@ -75,7 +77,7 @@ def safe_members(archive, root):
         # Reject case-insensitive collisions before affecting a Windows install.
         relative = Path(*parts[1:])
         identity = relative.as_posix().casefold()
-        if identity in seen or any(part.split('.')[0].casefold() in ('con','prn','aux','nul','com1','lpt1') for part in parts[1:]):
+        if identity in seen or any(is_reserved(part) for part in parts[1:]):
             raise DiagnosticFailure('IMPORT_LAYOUT', 'ZIP 含重复或保留文件名。请使用发布的原始 ZIP。')
         seen.add(identity)
         yield entry, relative
@@ -185,11 +187,20 @@ def install_archive(path, store, update, cancelled, catalog=None, *, asr_store=N
                         raise ValueError('当前入口不支持 FunASR。')
                     store = asr_store
                 required = ASR_FILES if engine == 'funasr' else TTS_FILES
-                destination = store/'bundles'/engine/fingerprint[:16]
+                # Keep staging, publication and cleanup usable with Windows long-path policy disabled.
+                destination = extraction_path(store/'bundles'/engine/fingerprint[:16])
                 cached = (destination/'.verified').is_file() and all((destination/name).is_file() for name in required)
                 if not cached:
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    extract_voice_bundle(bundle, spec, destination, required, fingerprint, update, cancelled)
+                    try:
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        extract_voice_bundle(bundle, spec, destination, required, fingerprint, update, cancelled)
+                    except FileNotFoundError as error:
+                        name = os.fsdecode(error.filename or '')
+                        ordinary = ('\\\\' + name[8:] if name.startswith('\\\\?\\UNC\\')
+                                    else name.removeprefix('\\\\?\\'))
+                        # Windows can report a legacy path overflow as ENOENT while creating an output file.
+                        too_long = os.name == 'nt' and len(ordinary.encode('utf-16-le', errors='surrogatepass')) >= 260 * 2
+                        raise DiagnosticFailure('IMPORT_PATH_LONG' if too_long else 'IMPORT_FAILED') from error
                 if spec.get('sha256_mismatch'):
                     index=store/'local_catalog.json'
                     write_json(index, {**read_json(index, {}), fingerprint:spec})
@@ -207,6 +218,17 @@ def identify_voice_bundle(bundle, catalog, size):
     engine, root = matches.pop()
     return {'engine':engine, 'root':root, 'bytes':size, 'sha256_mismatch':True,
             'training': engine=='sovits' and all(f'{root}/{name}' in files for name in TRAINING_FILES)}
+
+
+def extraction_path(path):
+    if os.name != 'nt':
+        return path
+    absolute = os.path.abspath(path)
+    if absolute.startswith('\\\\?\\'):
+        return Path(absolute)
+    if absolute.startswith('\\\\'):
+        return Path('\\\\?\\UNC\\' + absolute[2:])
+    return Path('\\\\?\\' + absolute)
 
 
 def extract_voice_bundle(bundle, spec, destination, required, fingerprint, update, cancelled):
