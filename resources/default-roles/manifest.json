@@ -3,12 +3,14 @@
     "xiaofeiyu": {
       "idle": "builtin/xiaofeiyu/idle",
       "speaking": "builtin/xiaofeiyu/speaking",
-      "thinking": "builtin/xiaofeiyu/thinking"
+      "thinking": "builtin/xiaofeiyu/thinking",
+      "listening": "builtin/xiaofeiyu/listening"
     },
     "doubao": {
       "idle": "builtin/doubao/idle",
       "speaking": "builtin/doubao/speaking",
-      "thinking": "builtin/doubao/thinking"
+      "thinking": "builtin/doubao/thinking",
+      "listening": "builtin/doubao/listening"
     }
   },
   "clips": [
@@ -83,6 +85,30 @@
       "width": 640,
       "height": 360,
       "sha256": "aa99d0ce3b95e7aa5f0b4d988d5111187d69d956432d998aa697d881ce60c609"
+    },
+    {
+      "id": "builtin/xiaofeiyu/listening",
+      "file": "videos/builtin/xiaofeiyu-listening.webm",
+      "label": "聆听",
+      "category": "ungrouped",
+      "fps": 24.0,
+      "frames": 192,
+      "duration": 8.0,
+      "width": 640,
+      "height": 360,
+      "sha256": "71ec9ede0ee34786fa467733754b67fe04117826956f23f311e055922318b9a4"
+    },
+    {
+      "id": "builtin/doubao/listening",
+      "file": "videos/builtin/doubao-listening.webm",
+      "label": "聆听",
+      "category": "ungrouped",
+      "fps": 24.0,
+      "frames": 158,
+      "duration": 6.583333333333333,
+      "width": 640,
+      "height": 360,
+      "sha256": "a59703aed9d16e76d77613af53974e102536f9b0efb2c714516643df711ed2ec"
     }
   ]
 }

@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import io
 import json
@@ -120,7 +121,7 @@ class OfflineImportTests(unittest.TestCase):
             self.assertEqual([role.persona.identity['name'] for role in roles], ['小肥鱼','豆包'])
             self.assertEqual([role.visible for role in roles], [True,False])
             for role in roles:
-                self.assertEqual(set(role.animations), {'idle','speaking','thinking'})
+                self.assertEqual(set(role.animations), {'idle','listening','speaking','thinking'})
                 clips = runtime.role_animations(role.id)['manifest']['clips']
                 self.assertEqual({clip['id'] for clip in clips}, set(role.animations.values()))
                 for clip in clips:
@@ -129,12 +130,33 @@ class OfflineImportTests(unittest.TestCase):
             primary, peer = roles
             primary.animations['idle'] = primary.animations['thinking']
             peer.visible = True
+            peer.animation_ids.remove(peer.animations.pop('listening'))
             runtime.set_roles(roles)
-            runtime.install_builtin_roles(runtime.animations.builtin_catalog['roles'])
+            runtime.db.set('builtin_roles_seeded', True)
+            runtime.install_default_animations()
             self.assertEqual(runtime.role('default').animations['idle'], primary.animations['thinking'])
             self.assertTrue(runtime.role(BUILTIN_DOUBAO).visible)
+            self.assertIn('listening', runtime.role(BUILTIN_DOUBAO).animations)
             self.assertEqual(len(runtime.roles()), 2)
             runtime.db.close()
+
+    def test_role_avatar_is_local_and_can_be_restored(self):
+        png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB9sAAAAASUVORK5CYII=')
+        path = f'/v1/roles/{BUILTIN_DOUBAO}/avatar'
+        with tempfile.TemporaryDirectory() as temporary, TestClient(create_app(data=temporary)) as client:
+            self.assertEqual(client.get(path).status_code, 401)
+            client.get('/v1/session', headers={'X-Pet-Client':'desktop'})
+            self.assertEqual(client.post(path, files={'file':('fake.png',b'<svg/>','image/png')}).status_code, 400)
+            self.assertEqual(client.get(path).status_code, 404)
+            response = client.post(path, files={'file':('photo.png',png,'image/png')})
+            self.assertEqual(response.status_code, 200, response.text)
+            avatar = response.json()['avatar']
+            self.assertEqual(client.get(avatar).content, png)
+            self.assertEqual(client.get('/v1/state').json()['avatars'], {BUILTIN_DOUBAO:avatar})
+            self.assertEqual(client.get(f'/v1/state?role_id={BUILTIN_DOUBAO}').json()['roles'][0]['avatar'], avatar)
+            self.assertEqual(client.delete(path).json(), {'avatar':None})
+            self.assertEqual(client.get(path).status_code, 404)
+            self.assertEqual(client.get('/v1/state').json()['avatars'], {})
 
     def test_import_card_rejects_a_different_engine_before_hashing(self):
         with tempfile.TemporaryDirectory() as temporary:

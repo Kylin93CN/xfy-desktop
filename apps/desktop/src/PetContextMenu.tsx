@@ -6,6 +6,7 @@ import {api} from "./api";
 import {useAppearance,type Appearance} from "./appearance";
 import PetAnimationMenu,{animationRoles,animationTrigger} from "./PetAnimationMenu";
 import {petMenuLayout} from "./petMenuLayout";
+import {RoleAvatar} from "./RoleAvatar";
 import {balanceAmount,type DeepSeekBalance} from "./types";
 
 type Request={generation:number;roleId:string;name:string;continuous:boolean;localVoice?:boolean;appearance:Appearance|null;x:number;y:number};
@@ -30,6 +31,7 @@ function Menu({request}:{request:Request}){
   const [balance,setBalance]=useState<DeepSeekBalance>();
   const [balanceError,setBalanceError]=useState('');
   const [error,setError]=useState('');
+  const [avatar,setAvatar]=useState<string|null>(null);
   const elementRef=useRef<HTMLDivElement>(null);
   const triggerRef=useRef<HTMLButtonElement>(null);
   const hideAnimations=useRef<number|undefined>(undefined);
@@ -37,10 +39,13 @@ function Menu({request}:{request:Request}){
 
   useEffect(()=>{
     let active=true;
-    void api('/session').then(()=>api<DeepSeekBalance>('/deepseek/balance'))
+    const session=api('/session');
+    void session.then(()=>api<{roles:{avatar:string|null}[]}>(`/state?role_id=${encodeURIComponent(request.roleId)}`))
+      .then(value=>{if(active)setAvatar(value.roles[0]?.avatar??null);}).catch(()=>{});
+    void session.then(()=>api<DeepSeekBalance>('/deepseek/balance'))
       .then(value=>{if(active)setBalance(value);},problem=>{if(active)setBalanceError(problem.message);});
     return ()=>{active=false;window.clearTimeout(hideAnimations.current);};
-  },[]);
+  },[request.roleId]);
   useLayoutEffect(()=>{
     const element=elementRef.current,trigger=triggerRef.current;
     if(!element||!trigger)return;
@@ -88,7 +93,7 @@ function Menu({request}:{request:Request}){
         items[(index+(event.key==='ArrowDown'?1:-1)+items.length)%items.length]?.focus();
         event.preventDefault();
       }}>
-      <div className="pet-menu-heading"><span>{request.roleId==='default'?<img src="/app-icon.png" alt=""/>:<Monitor size={17}/>}</span>
+      <div className="pet-menu-heading"><span><RoleAvatar id={request.roleId} src={avatar} fallback={<Monitor size={17}/>}/></span>
         <div><strong>{request.name}</strong><small>{request.continuous?'长对话中':'桌面伙伴'}</small></div>
       </div>
       {request.localVoice!==false&&<button role="menuitem" autoFocus onPointerEnter={scheduleHide} onClick={()=>action(()=>request.continuous?

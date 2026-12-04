@@ -3,12 +3,13 @@ import {invoke,isTauri} from "@tauri-apps/api/core";
 import {getVersion} from "@tauri-apps/api/app";
 import {version as packageVersion} from "../../../package.json";
 import {getCurrentWindow} from "@tauri-apps/api/window";
-import {Clock3,FolderOpen,Moon,Play,Plus,RefreshCw,Sparkles,Sun,Upload} from "lucide-react";
+import {Clock3,Fish,FolderOpen,Moon,Play,Plus,RefreshCw,Save,Sparkles,Sun,Upload} from "lucide-react";
 import {api} from "./api";
 import type {Appearance} from "./appearance";
 import CommaListInput from "./CommaListInput";
 import CreatorProfileLink from "./CreatorProfileLink";
 import {UpdateCheck} from "./SupportControls";
+import {avatarImage,RoleAvatar} from "./RoleAvatar";
 import {animationUrl,balanceAmount,edgeVoices,isSystemVoice,phases,voiceEngines,type AnimationLibrary,type Clip,type DeepSeekBalance,type Phase,type Role,type Settings,type Snapshot,type VoiceEngine,type VoiceStatus} from "./types";
 
 type Report=(message:string,error?:boolean)=>void;
@@ -26,7 +27,10 @@ export function useClips(roleId:string,revision:number,report:Report){
   return result.roleId===roleId?result:{clips:[],categories:{}};
 }
 
-export function Roles({role,localVoice,clips,report,onSelect}:{role:Role;localVoice:boolean;clips:Clip[];report:Report;onSelect:(id:string)=>void}) {
+export function Roles({role,avatar,localVoice,clips,report,onSelect,onScalePreview}:{
+  role:Role;avatar?:string;localVoice:boolean;clips:Clip[];report:Report;onSelect:(id:string)=>void;
+  onScalePreview:(roleId:string,scale?:number)=>void;
+}) {
   const [draft,setDraft]=useState(role),[dirty,setDirty]=useState(false);
   const [voices,setVoices]=useState<VoiceStatus['voices']>([]),[busy,setBusy]=useState(false);
   const [optimizing,setOptimizing]=useState(false);
@@ -34,10 +38,16 @@ export function Roles({role,localVoice,clips,report,onSelect}:{role:Role;localVo
   const [idleSearch,setIdleSearch]=useState('');
   const [idleChoice,setIdleChoice]=useState('');
   const idleMenu=useRef<HTMLDetailsElement>(null);
+  const avatarInput=useRef<HTMLInputElement>(null);
+  const [avatarBusy,setAvatarBusy]=useState(false);
   const dirtyRef=useRef(dirty);
   dirtyRef.current=dirty;
   useEffect(()=>{if(!dirtyRef.current)setDraft(role);},[role]);
   useEffect(()=>{void api<VoiceStatus>('/tts/status').then(state=>setVoices(state.voices)).catch(()=>{});},[]);
+  useEffect(()=>{
+    onScalePreview(role.id,draft.animation_scale===role.animation_scale?undefined:draft.animation_scale);
+  },[draft.animation_scale,role.animation_scale,role.id,onScalePreview]);
+  useEffect(()=>()=>onScalePreview(role.id),[role.id,onScalePreview]);
   const enabled=clips.filter(clip=>clip.enabled);
   const idleOptions=enabled.filter(clip=>!draft.idle_animations.some(item=>item.animation===clip.id)
     && `${clip.label} ${clip.id}`.toLowerCase().includes(idleSearch.trim().toLowerCase()));
@@ -47,6 +57,19 @@ export function Roles({role,localVoice,clips,report,onSelect}:{role:Role;localVo
     setBusy(true);
     try{const saved=await api<Role>('/roles','PUT',{...draft,animation_ids:role.animation_ids});setDraft(saved);setDirty(false);report('已保存角色。',false);}
     catch(error){report((error as Error).message);}finally{setBusy(false);}
+  }
+  async function changeAvatar(file?:File){
+    setAvatarBusy(true);
+    try{
+      const path=`/roles/${encodeURIComponent(role.id)}/avatar`;
+      if(file){
+        const form=new FormData();
+        form.append('file',await avatarImage(file),'avatar.png');
+        await api(path,'POST',form);
+      }else await api(path,'DELETE');
+      report(file?'头像已更换。':'已恢复默认头像。',false);
+    }catch(error){report((error as Error).message);}
+    finally{setAvatarBusy(false);}
   }
   const name=draft.persona.identity.name,brief=draft.persona.identity.role??'';
   function updatePersona(text:string){
@@ -59,9 +82,21 @@ export function Roles({role,localVoice,clips,report,onSelect}:{role:Role;localVo
     finally{setOptimizing(false);}
   }
   const voice=localVoice||isSystemVoice(draft.voice.provider)?draft.voice:{...draft.voice,provider:'edge' as const};
+  const scalePercent=`${Math.round(draft.animation_scale*100)}%`;
   return <fieldset className="role-fields roles-layout" disabled={busy}>
     <section className="panel">
-      <div className="section-head"><h2>角色档案</h2><button disabled={!dirty||busy} onClick={()=>void save()}>保存角色</button></div>
+      <div className="section-head"><h2>角色档案</h2><button type="button" className="primary" disabled={!dirty||busy} onClick={()=>void save()}>
+        <Save size={16} aria-hidden="true"/>{busy?'正在保存…':'保存当前角色'}</button></div>
+      <div className="role-avatar-editor">
+        <span className="role-avatar"><RoleAvatar id={role.id} src={avatar} fallback={<Fish size={24}/>}/></span>
+        <div className="actions" aria-label="角色头像">
+          <input ref={avatarInput} type="file" accept="image/png,image/jpeg,image/webp" aria-label="选择角色头像" hidden
+            onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void changeAvatar(file);}}/>
+          <button type="button" aria-busy={avatarBusy} disabled={avatarBusy} onClick={()=>avatarInput.current?.click()}>
+            {avatarBusy?'正在处理头像…':'更换头像'}</button>
+          {avatar&&<button type="button" disabled={avatarBusy} onClick={()=>void changeAvatar()}>恢复默认头像</button>}
+        </div>
+      </div>
       <div className="form-grid"><label>名字<input value={draft.persona.identity.name} onChange={event=>edit({persona:{...draft.persona,
         identity:{...draft.persona.identity,name:event.target.value}}})}/></label>
         {localVoice&&<label>唤醒词<CommaListInput value={draft.wake_words} onChange={wake_words=>edit({wake_words})}/></label>}</div>
@@ -74,8 +109,9 @@ export function Roles({role,localVoice,clips,report,onSelect}:{role:Role;localVo
           <button type="button" onClick={()=>setOptimized(undefined)}>取消</button></div>
       </section>}
       <div className="form-grid"><label className="check"><input type="checkbox" checked={draft.visible} onChange={event=>edit({visible:event.target.checked})}/>显示在桌面</label>
-        <label>动画比例 {Math.round(draft.animation_scale*100)}%<input type="range" min={.5} max={2} step={.05} value={draft.animation_scale}
-          onChange={event=>edit({animation_scale:event.target.valueAsNumber})}/></label></div>
+        <label><span className="role-scale-value"><span>动画比例</span><strong aria-hidden="true">{scalePercent}</strong></span>
+          <input type="range" min={.5} max={2} step={.05} value={draft.animation_scale} aria-valuetext={scalePercent}
+            onChange={event=>edit({animation_scale:event.target.valueAsNumber})}/></label></div>
       <h3>主动交流</h3>
       <label className="check"><input type="checkbox" checked={draft.proactive_enabled}
         onChange={event=>edit({proactive_enabled:event.target.checked})}/>空闲时主动开口</label>

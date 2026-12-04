@@ -5,6 +5,7 @@ from pathlib import Path
 import random
 import sys
 import time
+from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
 from services.agent.animations import AnimationLibrary
@@ -26,6 +27,7 @@ from .voice_jobs import VoiceJobs
 LOG = logging.getLogger(__name__)
 WAKE_REPLY_SECONDS = 10
 BUILTIN_DOUBAO = 'a0a1e714fd8b427eb0345e46ae8a1df4'
+BUILTIN_ROLES_VERSION = 2
 LOCAL_VOICE_SUPPORTED = os.name != 'nt' or sys.maxsize > 2**32
 LOCAL_VOICE_UNAVAILABLE = '本地识别、离线语音和音色训练需要 Windows x64 版。'
 
@@ -76,7 +78,7 @@ class Runtime(Dialogue):
     def install_default_animations(self):
         bundled = self.animations.builtin_catalog['roles']
         if bundled:
-            if not self.db.get('builtin_roles_seeded'):
+            if self.db.get('builtin_roles_seeded') != BUILTIN_ROLES_VERSION:
                 self.install_builtin_roles(bundled)
             return
         if self.db.get('dsh_default_animations'):
@@ -113,7 +115,7 @@ class Runtime(Dialogue):
 
         peer = next((role for role in roles if role.id==BUILTIN_DOUBAO or
                      keyword(role.persona.identity['name'])=='豆包'), None)
-        if peer is None and len(roles)<8:
+        if peer is None and len(roles)<8 and not self.db.get('builtin_roles_seeded'):
             claimed = {keyword(word) for role in roles for word in role.wake_words}
             peer = Role(id=BUILTIN_DOUBAO, visible=False, voice=Voice(edge_name='zh-CN-XiaoxiaoNeural'),
                         wake_words=[] if '豆包' in claimed else ['豆包'])
@@ -123,7 +125,7 @@ class Runtime(Dialogue):
             peer.animation_ids = list(dict.fromkeys([*peer.animation_ids, *bundled['doubao'].values()]))
             peer.animations = {**bundled['doubao'], **peer.animations}
         self.db.set('roles', [item.model_dump() for item in roles])
-        self.db.set('builtin_roles_seeded', True)
+        self.db.set('builtin_roles_seeded', BUILTIN_ROLES_VERSION)
 
     def settings(self):
         stored=self.db.get('settings', {})
@@ -173,6 +175,34 @@ class Runtime(Dialogue):
             raise ValueError('角色不存在。')
         return result
 
+    def avatar_path(self, identifier):
+        self.role(identifier)
+        return self.data/'avatars'/f'{identifier}.png'
+
+    def avatar_url(self, identifier):
+        path = self.data/'avatars'/f'{identifier}.png'
+        try:
+            version = path.stat().st_mtime_ns
+        except OSError:
+            return None
+        return f'/v1/roles/{identifier}/avatar?v={version}'
+
+    async def change_avatar(self, identifier, image=None):
+        path = self.avatar_path(identifier)
+        if image is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.parent.mkdir(exist_ok=True)
+            temporary = NamedTemporaryFile(dir=path.parent, delete=False)
+            temporary_path = Path(temporary.name)
+            try:
+                with temporary:
+                    temporary.write(image)
+                temporary_path.replace(path)
+            finally:
+                temporary_path.unlink(missing_ok=True)
+        await self.emit('state', self.snapshot())
+
     def set_roles(self, values):
         self.db.set('roles',[role.model_dump() for role in values])
         self.apply_settings(self.settings())
@@ -213,6 +243,7 @@ class Runtime(Dialogue):
             raise ValueError('主角色小肥鱼需要保留。')
         self.role(identifier)
         await self.stop()
+        self.avatar_path(identifier).unlink(missing_ok=True)
         self.set_roles([role for role in self.roles() if role.id!=identifier])
         if self.active_role==identifier:
             await self.end_listening()
@@ -295,12 +326,14 @@ class Runtime(Dialogue):
         await self.emit('state',self.snapshot())
 
     def snapshot(self, role_id=None):
-        common = {'roles':[item.model_dump() for item in self.roles()], 'paused':self.paused,
+        roles = self.roles()
+        common = {'roles':[item.model_dump() for item in roles], 'paused':self.paused,
                   'frames':self.frames, 'run_id':self.run_id, 'active_role':self.active_role,
                   'single_turn':self.single_turn}
         if role_id:
             role = self.role(role_id)
             return {'roles':[{'id':role.id,'name':role.persona.identity['name'],'visible':role.visible,
+                              'avatar':self.avatar_url(role.id),
                               'animations':role.animations,'idle_animations':[item.model_dump() for item in role.idle_animations],
                               'animation_scale':role.animation_scale,'audio':role.audio}],
                     'paused':self.paused,'frames':{role_id:self.frames.get(role_id)},'run_id':self.run_id,
@@ -308,6 +341,7 @@ class Runtime(Dialogue):
                     'single_turn':self.active_role==role_id and self.single_turn,
                     'appearance':self.settings().appearance.model_dump()}
         return {**common,'settings':self.settings().model_dump(),'local_voice_supported':self.local_voice_supported,
+                'avatars':{role.id:url for role in roles if (url := self.avatar_url(role.id))},
                 'asr_installed':self.local_voice_supported and self.asr.installed(),'asr_history':self.asr_history,
                 'notices':self.notices,'key_configured':bool(self.provider.key()),'auto_memory':self.db.get('auto_memory',True)}
 

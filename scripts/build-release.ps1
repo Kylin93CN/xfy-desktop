@@ -31,14 +31,14 @@ try {
     New-Item -ItemType Directory -Path $runtime, $build -Force | Out-Null
     $catalogPath = Join-Path $animations 'manifest.json'
     $catalog = Get-Content -LiteralPath $catalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if (@($catalog.clips).Count -ne 6 -or @($catalog.clips.file | Select-Object -Unique).Count -ne 6) {
-        throw 'A portable release requires six distinct built-in animation files.'
+    if (@($catalog.clips).Count -ne 8 -or @($catalog.clips.file | Select-Object -Unique).Count -ne 8) {
+        throw 'A portable release requires eight distinct built-in animation files.'
     }
     $builtIn = Join-Path $bundle 'resources/default-roles'
     New-Item -ItemType Directory -Path (Join-Path $builtIn 'videos/builtin') -Force | Out-Null
     Copy-Item -LiteralPath $catalogPath -Destination $builtIn
     foreach ($clip in $catalog.clips) {
-        if ($clip.file -cnotmatch '^videos/builtin/(xiaofeiyu|doubao)-(idle|speaking|thinking)\.webm$') {
+        if ($clip.file -cnotmatch '^videos/builtin/(xiaofeiyu|doubao)-(idle|listening|speaking|thinking)\.webm$') {
             throw 'Invalid built-in animation filename.'
         }
         $sourceFile = Join-Path $animations $clip.file
@@ -99,7 +99,7 @@ try {
 1. 完整解压到可写的本机文件夹，双击 xfy-desktop.exe。
 2. 启动时自动检查 WebView2。缺少时在弹窗中点「是」即可联网下载并安装。也可以双击 Check-WebView2.cmd 单独检查。
 3. $voiceHelp
-4. 新版小肥鱼和豆包分别内置待机、说话、思考动画。要在桌面显示豆包，请在角色档案中为她开启「显示在桌面」。
+4. 新版小肥鱼和豆包分别内置待机、聆听、说话、思考动画。要在桌面显示豆包，请在角色档案中为她开启「显示在桌面」。
    更多 dsh-pet 动画可在「一键安装 → 其他功能」下载，再导入到所选角色。
 5. 备份时请保留应用目录下的 data 文件夹。Windows 凭据管理器里的 API Key 需在新电脑上重新填写。
 "@

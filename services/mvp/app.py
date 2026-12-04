@@ -32,6 +32,7 @@ from .voice_jobs import MAX_RECORDING
 
 ROOT = Path(__file__).resolve().parents[2]
 LOG = logging.getLogger(__name__)
+MAX_AVATAR_BYTES = 192 * 192 * 4 + 4096
 
 
 def installed_webview2_version():
@@ -549,6 +550,33 @@ def create_app(root=ROOT, data=None):
         except ValueError:
             return Response(status_code=404)
         return FileResponse(path,media_type='video/webm')
+
+    @app.get('/v1/roles/{identifier}/avatar')
+    async def role_avatar(identifier:str):
+        path = runtime.avatar_path(identifier)
+        return FileResponse(path, media_type='image/png') if path.is_file() else Response(status_code=404)
+
+    @app.post('/v1/roles/{identifier}/avatar')
+    async def replace_avatar(identifier:str, file:UploadFile=File(...)):
+        image = await file.read(MAX_AVATAR_BYTES + 1)
+        if (not 45<=len(image)<=MAX_AVATAR_BYTES
+                or image[:16]!=b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR'
+                or image[-12:]!=b'\0\0\0\0IEND\xaeB`\x82'
+                or not all(1<=size<=192 for size in struct.unpack('>II',image[16:24]))):
+            raise ValueError('头像图片无法读取，请重新选择。')
+        try:
+            await runtime.change_avatar(identifier,image)
+        except OSError as error:
+            raise ValueError('无法保存头像，请确认小肥鱼目录可写。') from error
+        return {'avatar':runtime.avatar_url(identifier)}
+
+    @app.delete('/v1/roles/{identifier}/avatar')
+    async def reset_avatar(identifier:str):
+        try:
+            await runtime.change_avatar(identifier)
+        except OSError as error:
+            raise ValueError('无法恢复默认头像，请稍后重试。') from error
+        return {'avatar':None}
 
     @app.get('/pet-assets/{filename}')
     async def animation_file(filename:str):

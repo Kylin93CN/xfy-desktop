@@ -96,6 +96,10 @@ small, .muted { color: var(--muted); line-height: 1.55; }
 .role-picker button strong { font-size: 13px; }
 .role-avatar { width: 30px; height: 30px; }
 .role-avatar img { width: 25px; height: 25px; }
+.role-avatar img[data-custom], .pet-menu-heading img[data-custom] { object-fit: cover; border-radius: 6px; }
+.role-avatar-editor { display: flex; align-items: center; gap: 12px; }
+.role-avatar-editor .role-avatar { width: 52px; height: 52px; }
+.role-avatar-editor .role-avatar img { width: 44px; height: 44px; }
 .sidebar-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; padding: 14px 7px 0; color: var(--muted); font-size: 11px; }
 .sidebar-foot svg { flex: none; }
 .creator-link { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; border-radius: 4px; color: var(--accent-label); text-decoration: none; }
@@ -165,6 +169,8 @@ small, .muted { color: var(--muted); line-height: 1.55; }
 .idle-picker .stack button { justify-self: start; }
 .persona-result p { white-space: pre-wrap; }
 .role-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.role-scale-value { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.role-scale-value strong { color: var(--text); font-weight: 650; font-variant-numeric: tabular-nums; }
 .roles-layout { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; align-items: start; }
 .role-animation-panel { grid-column: 1/-1; }
 .drop-area { display: grid; justify-items: center; gap: 7px; padding: 17px; border: 1px dashed var(--accent-border); border-radius: 8px; background: var(--accent-soft); color: var(--accent-label); }
