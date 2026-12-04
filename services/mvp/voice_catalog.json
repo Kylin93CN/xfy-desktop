@@ -1,6 +1,6 @@
 {
-  "6cf6857d259e39f28a28e2d18b5ce1a6ac6f389a27a44a0a52efefb9742789f9": {"engine":"breeze","root":"Breeze-TTS-2-Windows-x64","bytes":12902496666,"training":false,"quark_url":"https://pan.quark.cn/s/2cc91677f122"},
+  "6cf6857d259e39f28a28e2d18b5ce1a6ac6f389a27a44a0a52efefb9742789f9": {"engine":"breeze","root":"Breeze-TTS-2-Windows-x64","bytes":12902496666,"expanded_bytes":12893967082,"training":false,"quark_url":"https://pan.quark.cn/s/2cc91677f122"},
   "0ea64aad533b7182dbc556674c4874f646a0606a2b8d1ab8ee35029cab6f6cd5": {"engine":"sovits","root":"GPT-SoVITS-V2-Windows-x64","bytes":8742270398,"training":false},
-  "a81735ee33b5f367904539548786efd6e0bf4f3bc9f115f1e7d537e2368a2f47": {"engine":"sovits","root":"GPT-SoVITS-V2-Windows-x64","bytes":9098717814,"training":true,"quark_url":"https://pan.quark.cn/s/763015797054"},
+  "a81735ee33b5f367904539548786efd6e0bf4f3bc9f115f1e7d537e2368a2f47": {"engine":"sovits","root":"GPT-SoVITS-V2-Windows-x64","bytes":9098717814,"expanded_bytes":9083094744,"training":true,"quark_url":"https://pan.quark.cn/s/763015797054"},
   "a54e5d3b1a8290330fa68ab31cc508ac958b2e8c602d26926ee1310b335fe14e": {"engine":"funasr","root":"FunASR-Windows-x64-CPU","bytes":1238754835,"quark_url":"https://pan.quark.cn/s/82b33eaba3c3"}
 }

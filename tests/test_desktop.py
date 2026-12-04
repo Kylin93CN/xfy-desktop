@@ -24,6 +24,7 @@ from services.mvp.app import create_app
 from services.mvp.bundles import ASR_FILES, TTS_FILES, CancelledImport, activate_bundle, extraction_path, install_archive
 from services.mvp.models import Settings, Voice
 from services.mvp.runtime import BUILTIN_DOUBAO
+from services.mvp.voice_preflight import breeze_hint, gpu_rows, sovits_hint, voice_preflight
 
 
 class OfflineImportTests(unittest.TestCase):
@@ -34,7 +35,8 @@ class OfflineImportTests(unittest.TestCase):
             with patch.object(library,'builtin_catalog',{'roles':{},'clips':[]}), \
                 patch.object(library,'config',return_value={'default_dsh_animations':{'idle':'one','picked':'two'}}), \
                 patch.object(library,'dsh_clips',return_value=[{'id':'one'},{'id':'optional'}]), \
-                patch('services.mvp.app.WindowsTTS.health',AsyncMock(return_value={'available':True})), TestClient(app) as client:
+                patch('services.mvp.app.WindowsTTS.health',AsyncMock(return_value={'available':True})), \
+                patch('services.mvp.app.voice_preflight',return_value={'breeze':{'label':'显卡初检通过'}}) as preflight, TestClient(app) as client:
                 self.assertEqual(client.get('/v1/install/environment').status_code,401)
                 client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
                 environment=client.get('/v1/install/environment').json()
@@ -42,11 +44,40 @@ class OfflineImportTests(unittest.TestCase):
                 self.assertEqual(environment['windows_voice'],os.name=='nt')
                 self.assertEqual(environment['default_animations'],2)
                 self.assertEqual(environment['available_defaults'],1)
-                self.assertEqual(set(environment),{'python','bits','bundled_python','webview2','windows_voice','default_animations','available_defaults'})
+                self.assertEqual(set(environment),{'python','bits','bundled_python','webview2','windows_voice','default_animations','available_defaults','tts_preflight'})
+                self.assertEqual(environment['tts_preflight']['breeze']['label'],'显卡初检通过')
+                preflight.assert_called_once_with(app.state.runtime.portable.data,app.state.runtime.local_voice_supported)
                 if os.name=='nt':
                     with patch('services.mvp.app.os.startfile') as open_browser:
                         self.assertEqual(client.post('/v1/animations/open-download').status_code,200)
                         open_browser.assert_called_once_with(DSH_DOWNLOAD_URL)
+
+    def test_tts_gpu_hints_keep_cpu_and_inference_options_separate(self):
+        cases=[
+            ('', '未检测到 NVIDIA 加速','支持 CPU 合成'),
+            ('GeForce RTX 2080 Ti, 11264, 10000, 7.5, 621.01', '显卡缺少 BF16 支持','显卡初检通过'),
+            ('GeForce RTX 4060, 8188, 8000, 8.9, 621.01', '显存低于推荐配置','显卡初检通过'),
+            ('GeForce RTX 4070, 12282, 2000, 8.9, 621.01', '当前显存偏紧','显卡初检通过'),
+            ('NVIDIA GeForce RTX 4070 Ti SUPER, 16376, 13000, 8.9, 621.01', '显卡初检通过','显卡初检通过'),
+            ('GeForce RTX 5090, 32768, 31000, 12.0, 621.01', '显卡初检通过','显卡加速待确认'),
+            ('GeForce RTX 3060, 12282, 11000, 8.6, 531.18','建议更新 NVIDIA 驱动','显卡初检通过'),
+        ]
+        for output, breeze, sovits in cases:
+            with self.subTest(output=output):
+                gpus=gpu_rows(output)
+                self.assertEqual(breeze_hint(gpus)[1],breeze)
+                self.assertEqual(sovits_hint(gpus)[1],sovits)
+
+    @unittest.skipUnless(os.name=='nt','Windows preflight')
+    def test_tts_preflight_independently_reports_real_archive_space(self):
+        with patch('services.mvp.voice_preflight.platform.machine',return_value='AMD64'), \
+             patch('services.mvp.voice_preflight.nvidia_gpus',return_value=[]), \
+             patch('services.mvp.voice_preflight.install_drive_free',return_value=10_000_000_000):
+            hints=voice_preflight(Path('data/tts'),True)
+        self.assertIn('13.2 GB',hints['breeze']['disk_notice'])
+        self.assertIsNone(hints['sovits']['disk_notice'])
+        self.assertEqual(hints['sovits']['disk_gb'],9.4)
+        self.assertEqual(hints['sovits']['label'],'支持 CPU 合成')
 
     def test_complete_animation_pack_only_adds_verified_missing_clips_to_the_target_role(self):
         clip={'id':'idle/example','file':'videos/idle/示例.webm','category':'idle','label':'示例',

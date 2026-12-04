@@ -16,6 +16,7 @@
   --success: #20785a;
   --success-bg: #eaf7f1;
   --success-border: #d1eade;
+  --warning: #835a13;
   --danger: #a23449;
   --danger-bg: #fff0f2;
   --danger-border: #f0c7ce;
@@ -44,6 +45,7 @@
   --success: #81d8b2;
   --success-bg: #1c3c35;
   --success-border: #31584d;
+  --warning: #f1c775;
   --danger: #ffacbb;
   --danger-bg: #432835;
   --danger-border: #68404d;
@@ -217,6 +219,9 @@ small, .muted { color: var(--muted); line-height: 1.55; }
 .voice-service-info { display: flex; gap: 10px; align-items: center; min-width: 0; }
 .voice-service-info > svg { flex: none; color: var(--accent-label); }
 .voice-service-info p { margin-top: 2px; font-size: .88rem; }
+.voice-service-info .voice-preflight { margin-top: 5px; font-size: .82rem; overflow-wrap: anywhere; }
+.voice-preflight[data-tone=ready] strong { color: var(--success); }
+.voice-preflight[data-tone=pending] { color: var(--warning); }
 .voice-service-controls { justify-content: flex-end; gap: 6px; min-width: 0; }
 .voice-service-controls:empty { display: none; }
 .voice-service-controls button { min-height: 34px; padding: 5px 9px; }

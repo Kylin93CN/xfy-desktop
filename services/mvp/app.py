@@ -28,6 +28,7 @@ from .persona_skill import optimize_persona
 from .runtime import Runtime
 from . import support
 from .voice_jobs import MAX_RECORDING
+from .voice_preflight import voice_preflight
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -206,12 +207,15 @@ def create_app(root=ROOT, data=None):
         if not defaults:
             defaults = set(runtime.animations.config().get('default_dsh_animations', {}).values())
             available = {clip['id'] for clip in runtime.animations.dsh_clips()}
-        windows_voice = await WindowsTTS().health() if os.name == 'nt' else {'available':False}
+        tts, windows_voice = await asyncio.gather(
+            asyncio.to_thread(voice_preflight,runtime.portable.data,runtime.local_voice_supported),
+            WindowsTTS().health() if os.name == 'nt' else asyncio.sleep(0,result={'available':False}),
+        )
         return {'python':platform.python_version(), 'bits':struct.calcsize('P')*8,
                 'bundled_python':Path(sys.executable).resolve().parent==(runtime.root/'runtime').resolve(),
                 'webview2':installed_webview2_version(),
                 'windows_voice':windows_voice['available'], 'default_animations':len(defaults),
-                'available_defaults':len(defaults & available)}
+                'available_defaults':len(defaults & available),'tts_preflight':tts}
 
     @app.post('/v1/animations/open-download')
     async def open_animation_download():

@@ -30,6 +30,7 @@ class CancelledImport(ValueError):
 
 NAMES = {'breeze': 'Breeze TTS 2', 'sovits': 'GPT-SoVITS V2'}
 IO_UNIT = 4 << 20
+IMPORT_RESERVE = 256 << 20
 MAX_AUDIO = 20 << 20
 CATALOG = Path(__file__).with_name('voice_catalog.json')
 TTS_FILES = ('app.py', 'runtime/python.exe', 'voice/reference.wav', 'voice/reference.txt')
@@ -235,7 +236,7 @@ def extract_voice_bundle(bundle, spec, destination, required, fingerprint, updat
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix='extract-') as stage:
         members = list(safe_members(bundle, spec['root']))
         expanded = sum(item.file_size for item, _ in members)
-        if expanded > shutil.disk_usage(destination.parent).free - (256 << 20):
+        if expanded > shutil.disk_usage(destination.parent).free - IMPORT_RESERVE:
             raise DiagnosticFailure('IMPORT_DISK', '目标磁盘空间不足，解压至少需要可用空间 %.1f GB。' % (expanded / 1e9))
         payload = Path(stage) / 'payload'
         payload.mkdir()

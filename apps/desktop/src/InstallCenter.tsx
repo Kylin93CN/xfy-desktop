@@ -8,18 +8,25 @@ import {engineNames,useVoiceStatus,VoiceJobProgress} from './voiceStatus';
 const filters=[['all','全部'],['environment','运行环境'],['voice','语音服务'],['features','其他功能']] as const;
 type Filter=typeof filters[number][0];
 type Tone='quiet'|'ready'|'pending'|'busy';
-type Environment={python:string;bits:32|64;bundled_python:boolean;webview2?:string|null;windows_voice:boolean;default_animations:number;available_defaults:number};
+type VoicePreflight={tone:Tone;label:string;detail?:string;disk_notice?:string|null;disk_gb?:number|null};
+type Environment={python:string;bits:32|64;bundled_python:boolean;webview2?:string|null;windows_voice:boolean;default_animations:number;available_defaults:number;
+  tts_preflight?:Record<'breeze'|'sovits',VoicePreflight>};
 type InstallFocus={component:'funasr'|'voice-packs'|'sovits'|'training'};
 const upstreamAnimations='https://codeload.github.com/MerZlin/dsh-pet-indesktop/zip/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e';
 const quarkAnimations='https://pan.quark.cn/s/6fe39d7dd951';
 const serviceStates={stopped:'已安装 · 已关闭',starting:'正在启动',running:'运行中',stopping:'正在关闭'};
 
-function InstallRow({name,description,status,tone='quiet',icon:Icon,id,children}:{
-  name:string;description:ReactNode;status:string;tone?:Tone;icon:LucideIcon;id?:string;children?:ReactNode;
+function InstallRow({name,description,status,tone='quiet',icon:Icon,id,preflight,children}:{
+  name:string;description:ReactNode;status:string;tone?:Tone;icon:LucideIcon;id?:string;preflight?:VoicePreflight;children?:ReactNode;
 }){
   return <article className="voice-service" aria-label={name} id={id} tabIndex={id?-1:undefined}>
     <div className="voice-service-info"><Icon size={18} aria-hidden="true"/>
-      <div><strong>{name}</strong><p className="muted">{description}</p></div>
+      <div><strong>{name}</strong><p className="muted">{description}</p>
+        {preflight&&<>
+          <p className="voice-preflight muted" data-tone={preflight.tone}><strong>{preflight.label}</strong>{preflight.detail&&<> · {preflight.detail}</>}</p>
+          {preflight.disk_notice&&<p className="voice-preflight muted" data-tone="pending">{preflight.disk_notice}</p>}
+        </>}
+      </div>
     </div>
     <span className="service-state" data-tone={tone}>{status}</span>
     {children&&<div className="actions voice-service-controls">{children}</div>}
@@ -181,7 +188,7 @@ export default function InstallCenter({state,connected,focus,roleId,onPackImport
           onClick={()=>{setResetError('');resetDialog.current?.showModal();}}>恢复未安装状态</button>}
       </div>
       {supported===false?<p className="muted">本地语音包和音色训练需要 Windows x64 版。</p>:
-        <p className="voice-install-guide">从夸克下载 ZIP 后，点击对应服务的<strong>「导入 ZIP」</strong>。软件会校验并自动解压，原 ZIP 保留在原处。</p>}
+        <p className="voice-install-guide">下载后点<strong>「导入 ZIP」</strong>，软件会自动解压，原 ZIP 保留在原处。ZIP 和软件在同一块盘时，请同时预留两份空间。只需要语音回复，可以直接用 Edge TTS。</p>}
       {connected&&statusError&&<p className="problem" role="alert">语音状态读取失败。{statusError}</p>}
       {status?.job?.kind==='train'&&status.job.state==='running'&&<div className="actions">
         <p className="muted">完成当前音色训练后可管理语音服务。</p><button type="button" onClick={()=>onVoice('training')}>查看训练</button>
@@ -196,8 +203,12 @@ export default function InstallCenter({state,connected,focus,roleId,onPackImport
           const stateLabel=supported===false?'需 x64 版':!voiceReady?'待检测':phase?serviceStates[phase]:installedAsr?'已安装':cached?'待启用':'未安装';
           const tone:Tone=voiceReady&&(installedAsr||phase==='running')?'ready':phase==='starting'||phase==='stopping'?'busy':cached?'pending':'quiet';
           const enable=phase!=='running';
-          return <InstallRow key={id} id={asr?'funasr-package':undefined} icon={asr?Mic:AudioLines} name={engineNames[id]} tone={tone} status={stateLabel}
-            description={<>{asr?'中文语音识别':'本地语音合成'} · <code>{asr?'data/asr':'data/tts'}</code>{installed&&<> · {installed.voice}{installed.training?' · 含训练组件':''}</>}</>}>
+          const preflight:VoicePreflight|undefined=asr||phase==='running'||supported===false?undefined:checking
+            ?{tone:'quiet',label:'正在检查运行条件…'}:environment?.tts_preflight?.[id]
+              ??{tone:'quiet',label:'运行条件待确认',detail:'可点击「重新检测」查看本机配置。'};
+          return <InstallRow key={id} id={asr?'funasr-package':undefined} icon={asr?Mic:AudioLines} name={engineNames[id]} tone={tone} status={stateLabel} preflight={preflight}
+            description={<>{asr?'中文语音识别':'本地语音合成'} · <code>{asr?'data/asr':'data/tts'}</code>{installed&&<> · {installed.voice}{installed.training?' · 含训练组件':''}</>}
+              {preflight?.disk_gb&&!preflight.disk_notice&&<> · 解压约 {preflight.disk_gb} GB</>}</>}>
             {supported!==false&&<>
               {id==='sovits'&&installed&&<button type="button" onClick={()=>onVoice('sovits')}>选择角色音色</button>}
               {phase&&<button type="button" disabled={!voiceReady||busy||phase==='starting'||phase==='stopping'}
