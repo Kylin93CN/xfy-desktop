@@ -193,8 +193,12 @@ def create_app(root=ROOT, data=None):
 
     @app.get('/v1/install/environment')
     async def install_environment():
-        defaults = set(runtime.animations.config().get('default_dsh_animations', {}).values())
-        available = {clip['id'] for clip in runtime.animations.dsh_clips()}
+        bundled = runtime.animations.builtin_catalog['roles']
+        defaults = {clip for states in bundled.values() for clip in states.values()}
+        available = {clip['id'] for clip in runtime.animations.builtin_clips()}
+        if not defaults:
+            defaults = set(runtime.animations.config().get('default_dsh_animations', {}).values())
+            available = {clip['id'] for clip in runtime.animations.dsh_clips()}
         windows_voice = await WindowsTTS().health() if os.name == 'nt' else {'available':False}
         return {'python':platform.python_version(), 'bits':struct.calcsize('P')*8,
                 'bundled_python':Path(sys.executable).resolve().parent==(runtime.root/'runtime').resolve(),

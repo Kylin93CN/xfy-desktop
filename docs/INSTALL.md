@@ -14,7 +14,7 @@
 | `GPT-SoVITS-V2-Windows-x64-Training.zip` | 本地语音合成、试听和 CUDA 训练，约 9.1 GB。 | [夸克下载](https://pan.quark.cn/s/763015797054) |
 | `GPT-SoVITS-V2-Windows-x64.zip` | 早期推理包，约 8.7 GB。手头已有此文件时可导入，用于合成和试听。 | 已有 ZIP |
 | `FunASR-Windows-x64-CPU.zip` | 离线中文语音识别和关键词唤醒，约 1.24 GB。 | [夸克下载](https://pan.quark.cn/s/82b33eaba3c3) |
-| `dsh-pet-indesktop-<提交号>.zip` | 可选的完整 dsh-pet 动画包，分配给指定角色。便携包已含 6 段常规动画。 | [上游完整动画 ZIP](https://codeload.github.com/MerZlin/dsh-pet-indesktop/zip/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e) |
+| `dsh-pet-indesktop-<提交号>.zip` | 可选的完整 dsh-pet 动画包，可导入到指定角色。 | [上游完整动画 ZIP](https://codeload.github.com/MerZlin/dsh-pet-indesktop/zip/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e) |
 
 在「设置与日志」填入 DeepSeek API Key 后即可文字对话。默认配音使用需要联网的 Edge TTS。需要麦克风唤醒时导入 FunASR，需要本地合成时选一个 TTS 包即可。一键训练音色需要 Breeze 和带 `-Training` 的 GPT-SoVITS 包。
 
@@ -75,7 +75,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath 'D:\Downloads\XiaoFeiYu-Desktop-0.1.
 | FunASR | `data/asr/bundles/funasr/<校验值前16位>/` |
 | 自训练音色 | `data/tts/voices/` |
 | 导入的动画 | `data/animations/`，可从「动画资源 → 打开导入目录」查看 |
-| 随包动画 | `resources/dsh-pet/videos/`，可在动画列表用「定位文件」查看 |
+| 随包动画 | `resources/default-roles/videos/builtin/`，可在动画列表用「定位文件」查看 |
 
 安装目录由应用管理。添加资源、重新导入或切换语音包时请使用上面的应用入口。升级已有便携版时，先退出旧版并备份 `data/`，再把数据复制到新版的小肥鱼目录。
 

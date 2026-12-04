@@ -220,7 +220,7 @@ export default function InstallCenter({state,connected,focus,roleId,onPackImport
     {show('features')&&<section className="panel voice-services-panel" aria-labelledby="install-features">
       <h2 id="install-features">其他功能</h2>
       <div className="voice-service-list">
-        <InstallRow icon={Film} name="dsh-pet 常规动画" description={environment?`${environment.available_defaults} / ${environment.default_animations} 段常规动画可用`:'桌宠状态动画，可按角色导入更多动作'}
+        <InstallRow icon={Film} name="内置角色动画" description={environment?`${environment.available_defaults} / ${environment.default_animations} 段内置动画可用`:'桌宠状态动画，可按角色导入更多动作'}
           status={environment?(environment.default_animations>0&&environment.available_defaults===environment.default_animations?'可用':'可导入'):unknown}
           tone={environment&&environment.available_defaults>0?'ready':'quiet'}>
           <button type="button" onClick={openAnimationsDownload}><Download size={15}/>下载更多</button>

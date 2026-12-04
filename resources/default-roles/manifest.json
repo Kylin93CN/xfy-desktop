@@ -1,0 +1,88 @@
+{
+  "roles": {
+    "xiaofeiyu": {
+      "idle": "builtin/xiaofeiyu/idle",
+      "speaking": "builtin/xiaofeiyu/speaking",
+      "thinking": "builtin/xiaofeiyu/thinking"
+    },
+    "doubao": {
+      "idle": "builtin/doubao/idle",
+      "speaking": "builtin/doubao/speaking",
+      "thinking": "builtin/doubao/thinking"
+    }
+  },
+  "clips": [
+    {
+      "id": "builtin/xiaofeiyu/idle",
+      "file": "videos/builtin/xiaofeiyu-idle.webm",
+      "label": "待机",
+      "category": "idle",
+      "fps": 24.0,
+      "frames": 158,
+      "duration": 6.583666666666667,
+      "width": 640,
+      "height": 360,
+      "sha256": "5aa6896111bf780c705e4c0ea847a0fc2849b5d60da5b6a1fc0c461cf58a1552"
+    },
+    {
+      "id": "builtin/xiaofeiyu/speaking",
+      "file": "videos/builtin/xiaofeiyu-speaking.webm",
+      "label": "说话",
+      "category": "ungrouped",
+      "fps": 24.0,
+      "frames": 158,
+      "duration": 6.583666666666667,
+      "width": 640,
+      "height": 360,
+      "sha256": "fb96e8fae2da35e4deabebe7cdd377f491f80b3170383b99ec875540979e78ad"
+    },
+    {
+      "id": "builtin/xiaofeiyu/thinking",
+      "file": "videos/builtin/xiaofeiyu-thinking.webm",
+      "label": "思考",
+      "category": "ungrouped",
+      "fps": 24.0,
+      "frames": 158,
+      "duration": 6.583666666666667,
+      "width": 640,
+      "height": 360,
+      "sha256": "939385f6552b2a618195beb08d66e4a0e6b87470f487c454a90db71fa380a799"
+    },
+    {
+      "id": "builtin/doubao/idle",
+      "file": "videos/builtin/doubao-idle.webm",
+      "label": "待机",
+      "category": "idle",
+      "fps": 24.0,
+      "frames": 192,
+      "duration": 8.0,
+      "width": 640,
+      "height": 360,
+      "sha256": "ba13fa0b17b881ddac2b615515c98d9431614c1b123ae6afe24e8b8bbc531eee"
+    },
+    {
+      "id": "builtin/doubao/speaking",
+      "file": "videos/builtin/doubao-speaking.webm",
+      "label": "说话",
+      "category": "ungrouped",
+      "fps": 24.0,
+      "frames": 192,
+      "duration": 8.0,
+      "width": 640,
+      "height": 360,
+      "sha256": "e3373ffbb5864c9f0deab23c2fd3534ac3920d77f020be51ed9fc8d641c43750"
+    },
+    {
+      "id": "builtin/doubao/thinking",
+      "file": "videos/builtin/doubao-thinking.webm",
+      "label": "思考",
+      "category": "ungrouped",
+      "fps": 24.0,
+      "frames": 158,
+      "duration": 6.583666666666667,
+      "width": 640,
+      "height": 360,
+      "sha256": "aa99d0ce3b95e7aa5f0b4d988d5111187d69d956432d998aa697d881ce60c609"
+    }
+  ]
+}

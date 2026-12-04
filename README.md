@@ -21,7 +21,7 @@
 
 ## 常规动画
 
-便携包内置 6 段 dsh-pet 动画。首次打开就有待机、聆听、思考、说话、开心和拖动动画。
+便携包内置新版小肥鱼和豆包，两位角色各有待机、说话和思考动画。豆包可直接在角色列表选择，需要在桌面展示时，在角色档案中开启「显示在桌面」。
 
 想使用更多动作时，在「一键安装 → 其他功能」点击「下载更多」。下载后选择「导入完整动画 ZIP」和目标角色，原 ZIP 可直接导入。应用校验文件并补齐缺少的动画。也可下载上游原包。 [上游完整动画 ZIP](https://codeload.github.com/MerZlin/dsh-pet-indesktop/zip/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e)
 
@@ -59,7 +59,7 @@ Breeze 模型及其生成语料训练的音色适用其非商业许可，详细�
 
 需要 Python 3.11 或更新版本、Node.js 22 或更新版本、Rust MSVC 工具链和 Visual Studio C++ 构建工具。双击 `setup.cmd`，或在 PowerShell 运行 `.\setup.cmd`。脚本会分别检测 pip、npm 和 Rust 下载入口，默认源访问失败时尝试国内镜像。终端显示 `Setup complete` 后运行 `.\start.cmd`。手动指定国内镜像、沿用自定义源和排错的方法见[源码安装与国内镜像](docs/INSTALL.md#源码安装与国内镜像)。
 
-构建便携包前执行 `npm ci`，并使用 `scripts/import-dsh-assets.py` 导入上游动画。构建会校验随包动画的 SHA-256。ZIP 和 SHA-256 输出到 `release/`。
+构建便携包前执行 `npm ci`。构建会校验内置角色动画的 SHA-256。ZIP 和 SHA-256 输出到 `release/`。
 
 ```powershell
 powershell -NoProfile -File scripts/build-release.ps1 -Architecture x64

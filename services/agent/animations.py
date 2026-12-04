@@ -20,6 +20,11 @@ class AnimationLibrary:
         self.uploads = Path(data) / 'animations'
         self.dsh = Path(data) / 'dsh-pet'
         self.bundled_dsh = Path(root) / 'resources/dsh-pet'
+        self.bundled_roles = Path(root) / 'resources/default-roles'
+        try:
+            self.builtin_catalog = json.loads((self.bundled_roles/'manifest.json').read_text('utf-8'))
+        except FileNotFoundError:
+            self.builtin_catalog = {'roles': {}, 'clips': []}
         self.db = db
 
     def dsh_manifest(self):
@@ -35,6 +40,9 @@ class AnimationLibrary:
             clips.append(clip)
         return clips
 
+    def builtin_clips(self):
+        return [clip for clip in self.builtin_catalog['clips'] if (self.bundled_roles/clip['file']).is_file()]
+
     def state(self):
         return self.db.get('animation_library', {'groups': {}, 'clips': {}, 'imports': []})
 
@@ -43,7 +51,7 @@ class AnimationLibrary:
 
     def snapshot(self):
         manifest = self.dsh_manifest()
-        manifest['clips'] = self.dsh_clips()
+        manifest['clips'] = [*self.dsh_clips(), *self.builtin_clips()]
         config = self.config()
         saved = self.state()
         config['categories'].update(saved['groups'])
@@ -74,7 +82,8 @@ class AnimationLibrary:
         relative=Path(file)
         if relative.parts[:1]!=('videos',) or relative.suffix.lower()!='.webm':
             raise ValueError('动画来源无效。')
-        for directory in (self.dsh, self.bundled_dsh):
+        directories = (self.bundled_roles,) if relative.parts[:2] == ('videos','builtin') else (self.dsh, self.bundled_dsh)
+        for directory in directories:
             target=(directory/relative).resolve()
             if target.is_relative_to(directory.resolve()) and target.is_file():
                 return target

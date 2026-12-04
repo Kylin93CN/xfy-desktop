@@ -20,6 +20,7 @@ from services.diagnostics import DiagnosticFailure
 from services.mvp.app import create_app
 from services.mvp.bundles import ASR_FILES, TTS_FILES, CancelledImport, activate_bundle, install_archive
 from services.mvp.models import Settings, Voice
+from services.mvp.runtime import BUILTIN_DOUBAO
 
 
 class OfflineImportTests(unittest.TestCase):
@@ -27,7 +28,8 @@ class OfflineImportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             app=create_app(data=temporary)
             library=app.state.runtime.animations
-            with patch.object(library,'config',return_value={'default_dsh_animations':{'idle':'one','picked':'two'}}), \
+            with patch.object(library,'builtin_catalog',{'roles':{},'clips':[]}), \
+                patch.object(library,'config',return_value={'default_dsh_animations':{'idle':'one','picked':'two'}}), \
                 patch.object(library,'dsh_clips',return_value=[{'id':'one'},{'id':'optional'}]), \
                 patch('services.mvp.app.WindowsTTS.health',AsyncMock(return_value={'available':True})), TestClient(app) as client:
                 self.assertEqual(client.get('/v1/install/environment').status_code,401)
@@ -109,6 +111,30 @@ class OfflineImportTests(unittest.TestCase):
             local.parent.mkdir(parents=True)
             local.write_bytes(b'local')
             self.assertEqual(library.source(clip['id']).read_bytes(),b'local')
+
+    def test_bundled_roles_have_separate_default_clips_and_preserve_custom_bindings(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app = create_app(data=temporary)
+            runtime = app.state.runtime
+            roles = runtime.roles()
+            self.assertEqual([role.persona.identity['name'] for role in roles], ['小肥鱼','豆包'])
+            self.assertEqual([role.visible for role in roles], [True,False])
+            for role in roles:
+                self.assertEqual(set(role.animations), {'idle','speaking','thinking'})
+                clips = runtime.role_animations(role.id)['manifest']['clips']
+                self.assertEqual({clip['id'] for clip in clips}, set(role.animations.values()))
+                for clip in clips:
+                    self.assertEqual(hashlib.sha256(runtime.animations.source(clip['id']).read_bytes()).hexdigest(), clip['sha256'])
+            self.assertTrue(set(roles[0].animation_ids).isdisjoint(roles[1].animation_ids))
+            primary, peer = roles
+            primary.animations['idle'] = primary.animations['thinking']
+            peer.visible = True
+            runtime.set_roles(roles)
+            runtime.install_builtin_roles(runtime.animations.builtin_catalog['roles'])
+            self.assertEqual(runtime.role('default').animations['idle'], primary.animations['thinking'])
+            self.assertTrue(runtime.role(BUILTIN_DOUBAO).visible)
+            self.assertEqual(len(runtime.roles()), 2)
+            runtime.db.close()
 
     def test_import_card_rejects_a_different_engine_before_hashing(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -385,7 +411,7 @@ class DesktopApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code,200)
                 state=response.json()
                 self.assertEqual(state['settings'],Settings().model_dump())
-                self.assertEqual({role['id'] for role in state['roles']},{'default',other})
+                self.assertEqual({role['id'] for role in state['roles']},{'default',BUILTIN_DOUBAO,other})
                 self.assertTrue(all(role['voice']==Voice().model_dump() for role in state['roles']))
                 self.assertEqual(state['roles'][0]['wake_words'],['原来的唤醒词'])
                 self.assertFalse(state['auto_memory'])
@@ -531,7 +557,7 @@ class DesktopApiTests(unittest.TestCase):
                 self.assertNotIn('settings', view)
                 self.assertEqual([item['name'] for item in view['roles']], ['测试伙伴'])
             self.assertEqual(client.delete('/v1/roles/'+role['id']).status_code, 200)
-            self.assertEqual(len(client.get('/v1/state').json()['roles']), 1)
+            self.assertEqual(len(client.get('/v1/state').json()['roles']), 2)
 
     def test_voice_defaults_and_long_conversation_follow_role(self):
         with tempfile.TemporaryDirectory() as temporary, TestClient(create_app(data=temporary)) as client:
