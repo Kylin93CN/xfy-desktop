@@ -91,7 +91,7 @@ try {
 
     $platform = if ($isX86) { 'Windows 10 x86 便携版' } else { 'Windows 10 / 11 x64 便携版' }
     $voiceHelp = if ($isX86) { '支持文字对话、Edge TTS 和 Windows 系统音色。FunASR、Breeze TTS 2、GPT-SoVITS 及声音训练使用 x64 版。' }
-                 else { '在「语音与模型」按需下载并导入 FunASR、Breeze TTS 2 或 GPT-SoVITS ZIP。' }
+                 else { '在「一键安装 → 语音服务」按需下载并导入 FunASR、Breeze TTS 2 或 GPT-SoVITS ZIP。' }
     Set-Content -LiteralPath (Join-Path $bundle 'Check-WebView2.cmd') -Encoding Ascii -Value '@start "" "%~dp0xfy-desktop.exe" --check-webview2'
     Set-Content -LiteralPath (Join-Path $bundle 'README.txt') -Encoding UTF8 -Value @"
 小肥鱼桌面伙伴 · $platform
@@ -100,8 +100,10 @@ try {
 2. 启动时自动检查 WebView2。缺少时在弹窗中点「是」即可联网下载并安装。也可以双击 Check-WebView2.cmd 单独检查。
 3. $voiceHelp
 4. 新版小肥鱼和豆包分别内置待机、聆听、说话、思考动画。要在桌面显示豆包，请在角色档案中为她开启「显示在桌面」。
-   更多 dsh-pet 动画可在「一键安装 → 其他功能」下载，再导入到所选角色。
+   更多 dsh-pet 动画可在「一键安装 → 其他功能」通过 GitHub 或夸克下载，再导入到所选角色。
 5. 备份时请保留应用目录下的 data 文件夹。Windows 凭据管理器里的 API Key 需在新电脑上重新填写。
+6. 在「对话 → 双角色对话」选择两个角色、输入话题，即可让角色交替发言。点侧栏头像可以更换角色头像。
+7. 需要反馈错误时，在「设置与日志 → 运行日志」预览并确认上传日志附件，再提供回执编号。
 "@
     Push-Location -LiteralPath $bundle
     try {
