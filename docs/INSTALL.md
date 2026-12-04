@@ -27,6 +27,29 @@
 5. 验证 FunASR 时，确认其状态显示「已安装」，开启麦克风，叫角色名并说一句话，在「设置与日志 → 最近识别」查看转写结果。
 6. 导入完整动画时，打开「一键安装 → 其他功能 → 导入完整动画 ZIP」，选择目标角色和原 ZIP，完成后在该角色的「动画资源」里预览。单个 WebM 或 MP4 可以直接在「动画资源」拖入或选择文件。
 
+## 双击便携版没有窗口
+
+先确认 ZIP 已完整解压到可写目录。从解压后的目录运行桌宠，记下尝试启动的时间。可在同一目录打开 PowerShell，运行下面的命令并记录结果。
+
+```powershell
+try {
+    $pet = Start-Process -FilePath (Join-Path (Get-Location) 'xfy-desktop.exe') -PassThru -ErrorAction Stop
+    if ($pet.WaitForExit(20000)) {
+        '退出码 0x{0:X8}' -f $pet.ExitCode
+    } else {
+        '进程 20 秒后仍在运行，请确认是否出现窗口。'
+    }
+} catch {
+    $_.Exception.Message
+}
+```
+
+- 若出现启动错误弹窗，记录错误阶段和原因。弹窗会标出本机日志位置，通常是 `%LOCALAPPDATA%\XiaoFeiYu Desktop\startup-error.log`。
+- 若生成了程序目录下的 `.runtime/backend.log`，查看失败时间附近最后几行，优先提供异常类型和错误码。
+- 若仍无弹窗或应用日志，可打开「事件查看器 → Windows 日志 → 应用程序」，按启动时间找与 `xfy-desktop.exe` 有关的应用错误。记录故障模块和异常代码。若怀疑被拦截，也可查看「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」。 [Microsoft 应用崩溃排查](https://learn.microsoft.com/zh-cn/troubleshoot/windows-server/performance/troubleshoot-application-service-crashing-behavior)
+
+反馈时附上客户端版本、Windows 的系统类型和上述错误信息。若日志含用户名、本地目录或其他敏感内容，发送前先遮盖。
+
 ## GitHub 备用下载与校验
 
 GitHub Releases 下载慢时，复制 Assets 下便携 ZIP 的直链，在完整地址前加上 `https://gh-proxy.org/` 或 `https://ghfast.top/`。也可以打开 GH-Proxy 网页，粘贴同一条直链并选择下载节点。后续版本使用该版本自己的文件直链。 [GH-Proxy 使用说明](https://gh-proxy.com/en/docs/github-accelerator/)
