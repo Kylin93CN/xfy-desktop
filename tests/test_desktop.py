@@ -1,4 +1,5 @@
 import base64
+import asyncio
 import hashlib
 import io
 import json
@@ -601,16 +602,21 @@ class DesktopApiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             app=create_app(data=temporary)
             asr=app.state.runtime.asr
-            with TestClient(app) as client, patch.object(asr,'transcribe_microphone') as transcribe:
+            runtime=app.state.runtime
+            async def finish_reply():
+                await runtime.task
+            with TestClient(app) as client, patch.object(asr,'transcribe_microphone') as transcribe, patch.object(
+                    runtime,'speak',new_callable=AsyncMock):
                 client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
                 for spoken,wakes in (('我想起了小飞鱼游过海。',False),('喂，小·飞鱼。',True)):
                     transcribe.return_value={'text':spoken}
                     result=client.post('/v1/asr',content=bytes(6400)).json()
                     self.assertEqual(result['listening'],wakes)
                 self.assertEqual(result['text'],'')
+                client.portal.call(finish_reply)
                 state=client.get('/v1/state').json()
                 self.assertEqual(state['active_role'],'default')
-                self.assertTrue(state['single_turn'])
+                self.assertFalse(state['single_turn'])
                 self.assertEqual(state['frames']['default']['phase'],'listening')
                 for engine in ('remote_gpt_sovits','auto'):
                     self.assertEqual(client.post('/v1/tts/preview',json={'engine':engine,'text':'你好'}).status_code,422)
@@ -634,26 +640,36 @@ class DesktopApiTests(unittest.TestCase):
                 transcribe.assert_not_called()
                 self.assertEqual(client.get('/v1/state').json()['asr_history'],[])
 
-    def test_wake_consumes_one_utterance_and_manual_conversation_remains_active(self):
+    def test_bare_wake_acknowledges_and_opens_long_conversation_while_inline_wake_is_one_turn(self):
         with tempfile.TemporaryDirectory() as temporary:
             app=create_app(data=temporary)
             runtime=app.state.runtime
-            with TestClient(app) as client, patch.object(runtime.asr,'transcribe_microphone') as asr, patch.object(runtime,'chat',new_callable=AsyncMock) as chat:
+            async def hold_reply(*args, **kwargs):
+                await asyncio.Event().wait()
+            with TestClient(app) as client, patch.object(runtime.asr,'transcribe_microphone') as asr, patch.object(
+                    runtime,'chat',new_callable=AsyncMock) as chat, patch.object(
+                    runtime,'speak',side_effect=hold_reply) as speak:
                 client.get('/v1/session',headers={'X-Pet-Client':'desktop'})
                 def say(text):
                     asr.return_value={'text':text}
                     return client.post('/v1/asr',content=bytes(6400)).json()
-                self.assertTrue(say('小肥鱼')['listening'])
-                self.assertLessEqual(runtime.active_until-time.monotonic(),10)
-                self.assertFalse(say('讲个笑话')['listening'])
-                self.assertFalse(say('你还在吗')['listening'])
-                chat.assert_awaited_once_with('default','讲个笑话')
                 self.assertFalse(say('小肥鱼，晚上好')['listening'])
-                chat.assert_awaited_with('default','晚上好')
-                client.put('/v1/asr/conversation/default',json={'enabled':True})
+                chat.assert_awaited_once_with('default','晚上好')
+                self.assertFalse(say('你还在吗')['listening'])
+                speak.assert_not_called()
+                self.assertTrue(say('小肥鱼')['listening'])
                 self.assertFalse(client.get('/v1/state').json()['single_turn'])
+                self.assertGreater(runtime.active_until-time.monotonic(),10)
+                self.assertEqual(say('小鱼在呢'), {'text':''})
+                self.assertEqual(asr.call_count,3)
+                client.portal.call(runtime.stop)
+                speak.assert_awaited_once_with('default','小鱼在呢',wake_reply=True)
+                self.assertTrue(say('讲个笑话')['listening'])
+                chat.assert_awaited_with('default','讲个笑话')
                 self.assertTrue(say('小肥鱼，再说一个')['listening'])
                 chat.assert_awaited_with('default','再说一个')
+                client.put('/v1/asr/conversation/default',json={'enabled':False})
+                self.assertFalse(say('刚才说了什么')['listening'])
 
     def test_proactive_role_obeys_frequency_and_uses_existing_dialogue(self):
         with tempfile.TemporaryDirectory() as temporary:
