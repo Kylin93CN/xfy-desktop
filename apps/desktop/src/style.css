@@ -96,6 +96,10 @@ small, .muted { color: var(--muted); line-height: 1.55; }
 .role-picker button strong { font-size: 13px; }
 .role-avatar { width: 30px; height: 30px; }
 .role-avatar img { width: 25px; height: 25px; }
+.role-avatar img[data-custom], .pet-menu-heading img[data-custom] { object-fit: cover; border-radius: 6px; }
+.role-avatar-editor { display: flex; align-items: center; gap: 12px; }
+.role-avatar-editor .role-avatar { width: 52px; height: 52px; }
+.role-avatar-editor .role-avatar img { width: 44px; height: 44px; }
 .sidebar-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; padding: 14px 7px 0; color: var(--muted); font-size: 11px; }
 .sidebar-foot svg { flex: none; }
 .creator-link { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; border-radius: 4px; color: var(--accent-label); text-decoration: none; }

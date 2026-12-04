@@ -25,7 +25,7 @@ export type Settings={model:string;asr_hotwords:string[];
   silence_seconds:number;threshold:number;continuous_seconds:number;bubble_seconds:number;appearance:Appearance};
 export type Frame={role_id:string;phase:Phase;text:string;run_id:string|null};
 export type Note={text:string;time:string};
-export type Snapshot={roles:Role[];settings:Settings;frames:Record<string,Frame>;run_id:string|null;
+export type Snapshot={roles:Role[];avatars?:Record<string,string>;settings:Settings;frames:Record<string,Frame>;run_id:string|null;
   active_role:string|null;paused:boolean;local_voice_supported?:boolean;asr_installed:boolean;asr_history:Note[];notices:Note[];key_configured:boolean;auto_memory:boolean};
 export type OfflineEngine='funasr'|'breeze'|'sovits';
 export type VoiceJob={id:string;kind:"import"|"train";state:"running"|"done"|"cancelled"|"error";engine?:OfflineEngine|null;

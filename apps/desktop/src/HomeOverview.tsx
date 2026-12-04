@@ -4,6 +4,7 @@ import {
   Mic, Monitor, Volume2,
 } from 'lucide-react';
 import {animationUrl,edgeVoices,isSystemVoice,phases,voiceEngines,type Clip,type Phase,type Role,type Snapshot} from './types';
+import {RoleAvatar} from './RoleAvatar';
 import './home-overview.css';
 
 const previewPhases=[{name:'idle',Icon:CircleDot},{name:'listening',Icon:Mic},{name:'thinking',Icon:Activity},{name:'speaking',Icon:AudioLines}] as const;
@@ -67,7 +68,7 @@ export default function HomeOverview({state,role,clips,micOn,onSelect,onNavigate
           </header>
           <div className="home-role-list">
             {state.roles.map(item=><button key={item.id} type="button" className="home-role" aria-pressed={role.id===item.id} onClick={()=>{onSelect(item.id);setPhase('idle');}}>
-              <span className="home-role-avatar">{item.id==='default'?<img src="/app-icon.png" alt=""/>:<Bot size={22}/>}</span>
+              <span className="home-role-avatar"><RoleAvatar id={item.id} src={state.avatars?.[item.id]} fallback={<Bot size={22}/>}/></span>
               <span className="home-role-copy"><strong>{item.persona.identity.name}</strong><small>{item.visible?'显示在桌面':'已隐藏'}</small></span>
               <ChevronRight size={17}/>
             </button>)}

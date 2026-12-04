@@ -14,6 +14,7 @@ import Microphone from "./Microphone";
 import {MicrophoneDialog,useMicrophoneAccess} from "./microphoneAccess";
 import {About,Animations,Preferences,Roles,useClips} from "./Panels";
 import {DiagnosticsUpload} from "./SupportControls";
+import {RoleAvatar} from "./RoleAvatar";
 import {phases,type Role,type Snapshot} from "./types";
 import VoiceCenter from "./VoiceCenter";
 
@@ -234,7 +235,7 @@ export default function App() {
         <Icon size={18} strokeWidth={1.8}/><span>{title}</span>{section===id&&<ChevronRight className="nav-arrow" size={15}/>}</button>)}</nav>
       {section!=='home'&&section!=='install'&&<div className="role-picker"><h2>桌面角色</h2>
         {state?.roles.map(item=><button key={item.id} aria-pressed={item.id===role?.id} onClick={()=>setSelected(item.id)}>
-          <span className="role-avatar">{item.id==='default'?<img src="/app-icon.png" alt=""/>:<Fish size={16}/>}</span><span><strong>{item.persona.identity.name}</strong>
+          <span className="role-avatar"><RoleAvatar id={item.id} src={state.avatars?.[item.id]} fallback={<Fish size={16}/>}/></span><span><strong>{item.persona.identity.name}</strong>
             <small>{item.visible?(phases[state.frames[item.id]?.phase]??"显示中"):"已隐藏"}</small></span>
         </button>)}
       </div>}
@@ -280,7 +281,7 @@ export default function App() {
           onVoice={target=>navigate('voice',target)} onSettings={()=>navigate('settings')} onAnimations={()=>navigate('animations')}/>
         :!state||!role?<section className="card empty"><Radio size={20}/>正在连接本机服务…</section>:<>
           {section==='home'&&<HomeOverview key={role.id} role={role} clips={clips} state={state} micOn={micOn} onSelect={setSelected} onNavigate={navigate}/>}
-          {section==='roles'&&<Roles key={role.id} role={role} localVoice={localVoice} clips={clips} report={report}
+          {section==='roles'&&<Roles key={role.id} role={role} avatar={state.avatars?.[role.id]} localVoice={localVoice} clips={clips} report={report}
             onSelect={setSelected} onScalePreview={previewScale}/>}
           {section==='animations'&&<Animations key={role.id} role={role} clips={clips} categories={categories} report={report} refresh={()=>refreshClips(value=>value+1)}/>}
           {section==='chat'&&<section className="card">
