@@ -56,12 +56,12 @@ try {
 
 GitHub Releases 下载慢时，复制 Assets 下便携 ZIP 的直链，在完整地址前加上 `https://gh-proxy.org/` 或 `https://ghfast.top/`。也可以打开 GH-Proxy 网页，粘贴同一条直链并选择下载节点。后续版本使用该版本自己的文件直链。 [GH-Proxy 使用说明](https://gh-proxy.com/en/docs/github-accelerator/)
 
-v0.1.3 Windows x64 便携 ZIP。 [GH-Proxy 下载](https://gh-proxy.org/https://github.com/Kylin93CN/xfy-desktop/releases/download/v0.1.3/XiaoFeiYu-Desktop-0.1.3-windows-x64.zip) · [GHFast 下载](https://ghfast.top/https://github.com/Kylin93CN/xfy-desktop/releases/download/v0.1.3/XiaoFeiYu-Desktop-0.1.3-windows-x64.zip)
+v0.1.4 Windows x64 便携 ZIP。 [GH-Proxy 下载](https://gh-proxy.org/https://github.com/Kylin93CN/xfy-desktop/releases/download/v0.1.4/XiaoFeiYu-Desktop-0.1.4-windows-x64.zip) · [GHFast 下载](https://ghfast.top/https://github.com/Kylin93CN/xfy-desktop/releases/download/v0.1.4/XiaoFeiYu-Desktop-0.1.4-windows-x64.zip)
 
 这些线路由第三方提供。使用备用线路时，从 GitHub Release 正文或 GitHub 官方提供的同版本 `.sha256` 文件获取预期校验值。用 PowerShell 计算下载文件的 SHA-256，两者一致后再解压启动。如果校验失败，删除这份 ZIP 并重新下载。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath 'D:\Downloads\XiaoFeiYu-Desktop-0.1.3-windows-x64.zip'
+Get-FileHash -Algorithm SHA256 -LiteralPath 'D:\Downloads\XiaoFeiYu-Desktop-0.1.4-windows-x64.zip'
 ```
 
 ## 安装后文件位置
