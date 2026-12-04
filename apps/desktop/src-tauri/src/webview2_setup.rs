@@ -12,7 +12,7 @@ fn available_version() -> Option<String> {
     (!version.is_empty()).then_some(version)
 }
 
-fn message(text: &str, options: u32) -> i32 {
+pub(crate) fn message(text: &str, options: u32) -> i32 {
     let title: Vec<u16> = "小肥鱼桌面伙伴\0".encode_utf16().collect();
     let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), options) }

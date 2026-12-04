@@ -11,6 +11,7 @@ mod pet_menu;
 mod mvp_power;
 mod mvp_scale;
 #[cfg(windows)] mod webview2_setup;
+#[cfg(windows)] mod startup;
 
 static EXITING: AtomicBool = AtomicBool::new(false);
 
@@ -207,65 +208,88 @@ fn desktop_root() -> Result<PathBuf, Box<dyn std::error::Error>> {
         .ok_or_else(|| "找不到桌宠运行文件。请完整解压 Release 包，或先构建开发项目。".into())
 }
 
+fn setup_desktop(app: &mut tauri::App, phase: &mut &str) -> Result<(), Box<dyn std::error::Error>> {
+    let root=desktop_root()?;
+    *phase = "准备本机运行目录";
+    std::fs::create_dir_all(root.join(".runtime"))?;
+    *phase = "初始化本机服务";
+    let job=service_job::ServiceJob::new()?;
+    let client=reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(1)).build()?;
+    let port=std::env::var("PORT").unwrap_or_else(|_|"17431".into()).parse::<u16>().map_err(|_| "PORT 必须为 1 到 65535")?;
+    if port==0{return Err("PORT 必须为 1 到 65535".into());}
+    let base=format!("http://127.0.0.1:{port}");
+    let health_url=format!("{base}/health");
+    let child={
+        if std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST,port)).is_ok(){
+            return Err(format!("{port} 端口已被占用，请先关闭已有实例").into());
+        }
+        *phase = "启动 Python 后端";
+        let python=std::env::var_os("PET_PYTHON").map(PathBuf::from).filter(|p|p.is_file())
+            .or_else(||["runtime/python.exe", ".venv/Scripts/python.exe", ".venv/python.exe"]
+                .into_iter().map(|path|root.join(path)).find(|p|p.is_file())).ok_or("找不到 Python 运行环境。便携版请重新完整解压 ZIP。")?;
+        let log=std::fs::OpenOptions::new().create(true).append(true).open(root.join(".runtime/backend.log"))?;
+        let mut command=Command::new(python);
+        command.args(["-B","-m","services.mvp.main"]).current_dir(&root).env("PYTHONUTF8","1").env("PORT",port.to_string())
+            .stdin(Stdio::piped()).stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
+        #[cfg(windows)] command.creation_flags(0x08000000|0x00000004);
+        let mut process=command.spawn()?;
+        if let Err(error)=job.attach_and_resume(&process){let _=process.kill();return Err(error.into());}
+        *phase = "等待 Python 后端就绪";
+        let mut ready=false;
+        for _ in 0..100{
+            if let Some(status) = process.try_wait()? {
+                return Err(format!("Python 后端提前退出（{status}）。请查看 .runtime/backend.log。").into());
+            }
+            if client.get(&health_url).send().map(|r|r.status().is_success()).unwrap_or(false){ready=true;break;}
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        if !ready{let _=job.terminate();return Err("后端启动失败，请查看 .runtime/backend.log".into());}
+        process
+    };
+    *phase = "校验本机后端";
+    let api_health:serde_json::Value=client.get(&health_url).send()?.error_for_status()?.json()?;
+    let api_pid=api_health["pid"].as_u64().filter(|pid|*pid<=u32::MAX as u64).ok_or("Backend PID missing")? as u32;
+    // Windows venv launchers may delegate to another Python process in this same private job.
+    if api_health["service"]!="xfy-desktop"||!job.contains(api_pid)?{let _=job.terminate();return Err("Backend ownership mismatch".into());}
+    app.manage(NativeService{child:Arc::new(Mutex::new(Some(child))),job,root:root.clone(),api_pid,port});
+    app.manage(microphone::MicrophoneAccess::new(root.join(".runtime/microphone-choice")));
+    *phase = "创建 WebView2 控制台";
+    let console=app_webview(app,"main",WebviewUrl::External(format!("{base}/").parse()?),port)
+        .title("小肥鱼 · 桌面伙伴")
+        .inner_size(1300.0,900.0).min_inner_size(900.0,650.0).build()?;
+    *phase = "初始化桌宠窗口";
+    microphone::install(&console,&app.state::<microphone::MicrophoneAccess>(),port)?;
+    pet_menu::install(app.handle(),port)?;
+    mvp_power::install(app.handle(),root.join(".runtime/session-state.json"))?;
+    std::fs::write(root.join(".runtime/desktop.json"),serde_json::json!({"pid":std::process::id(),"port":port,"backend_pid":api_pid,"console_window":console.hwnd()?.0 as isize}).to_string())?;
+    Ok(())
+}
+
 fn main(){
     #[cfg(windows)]
     {
         let check_only = std::env::args_os().any(|argument| argument == "--check-webview2");
-        if !webview2_setup::check_or_install(check_only) { std::process::exit(1); }
+        if !webview2_setup::check_or_install(check_only) {
+            startup::record("检查 WebView2 运行环境", "系统未找到 WebView2 Runtime，安装未完成或已取消。");
+            std::process::exit(1);
+        }
         if check_only { return; }
     }
-    tauri::Builder::default()
+    let desktop = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             sync_role_windows, mvp_files::pick_local_path, mvp_files::open_animation_directory,
             microphone::get_mic_permission, microphone::set_mic_permission, exit_desktop, open_creator_profile,
             pet_menu::open_pet_menu, pet_menu::current_pet_menu, pet_menu::close_pet_menu, open_voice_download, open_project_release,
             webview2_setup::webview2_version, webview2_setup::install_webview2, open_setup_resource
         ])
-        .setup(|app|{
-            let root=desktop_root()?;
-            std::fs::create_dir_all(root.join(".runtime"))?;
-            let job=service_job::ServiceJob::new()?;
-            let client=reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(1)).build()?;
-            let port=std::env::var("PORT").unwrap_or_else(|_|"17431".into()).parse::<u16>()?;
-            if port==0{return Err("PORT 必须为 1 到 65535".into());}
-            let base=format!("http://127.0.0.1:{port}");
-            let health_url=format!("{base}/health");
-            let child={
-                if std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST,port)).is_ok(){
-                    return Err(format!("{port} 端口已被占用，请先关闭已有实例").into());
+        .setup(|app| {
+            let mut phase = "检查桌宠运行文件";
+            if let Err(error) = setup_desktop(app, &mut phase) {
+                if let Some(service) = app.try_state::<NativeService>() {
+                    let _ = service.job.terminate();
                 }
-                let python=std::env::var_os("PET_PYTHON").map(PathBuf::from).filter(|p|p.is_file())
-                    .or_else(||["runtime/python.exe", ".venv/Scripts/python.exe", ".venv/python.exe"]
-                        .into_iter().map(|path|root.join(path)).find(|p|p.is_file())).ok_or("请先准备 Python 环境或设置 PET_PYTHON")?;
-                let log=std::fs::OpenOptions::new().create(true).append(true).open(root.join(".runtime/backend.log"))?;
-                let mut command=Command::new(python);
-                command.args(["-B","-m","services.mvp.main"]).current_dir(&root).env("PYTHONUTF8","1").env("PORT",port.to_string())
-                    .stdin(Stdio::piped()).stdout(Stdio::from(log.try_clone()?)).stderr(Stdio::from(log));
-                #[cfg(windows)] command.creation_flags(0x08000000|0x00000004);
-                let mut process=command.spawn()?;
-                if let Err(error)=job.attach_and_resume(&process){let _=process.kill();return Err(error.into());}
-                let mut ready=false;
-                for _ in 0..100{
-                    if process.try_wait()?.is_some(){break;}
-                    if client.get(&health_url).send().map(|r|r.status().is_success()).unwrap_or(false){ready=true;break;}
-                    std::thread::sleep(Duration::from_millis(150));
-                }
-                if !ready{let _=job.terminate();return Err("后端启动失败，请查看 .runtime/backend.log".into());}
-                process
-            };
-            let api_health:serde_json::Value=client.get(&health_url).send()?.error_for_status()?.json()?;
-            let api_pid=api_health["pid"].as_u64().filter(|pid|*pid<=u32::MAX as u64).ok_or("Backend PID missing")? as u32;
-            // Windows venv launchers may delegate to another Python process in this same private job.
-            if api_health["service"]!="xfy-desktop"||!job.contains(api_pid)?{let _=job.terminate();return Err("Backend ownership mismatch".into());}
-            app.manage(NativeService{child:Arc::new(Mutex::new(Some(child))),job,root:root.clone(),api_pid,port});
-            app.manage(microphone::MicrophoneAccess::new(root.join(".runtime/microphone-choice")));
-            let console=app_webview(app,"main",WebviewUrl::External(format!("{base}/").parse()?),port)
-                .title("小肥鱼 · 桌面伙伴")
-                .inner_size(1300.0,900.0).min_inner_size(900.0,650.0).build()?;
-            microphone::install(&console,&app.state::<microphone::MicrophoneAccess>(),port)?;
-            pet_menu::install(app.handle(),port)?;
-            mvp_power::install(app.handle(),root.join(".runtime/session-state.json"))?;
-            std::fs::write(root.join(".runtime/desktop.json"),serde_json::json!({"pid":std::process::id(),"port":port,"backend_pid":api_pid,"console_window":console.hwnd()?.0 as isize}).to_string())?;
+                startup::abort(phase, &error.to_string());
+            }
             Ok(())
         })
         .on_window_event(|window,event|{
@@ -298,6 +322,7 @@ fn main(){
                 _=>{}
             }
         })
-        .build(tauri::generate_context!()).expect("xfy-desktop 本地启动失败")
-        .run(|app,event|{if matches!(event,tauri::RunEvent::ExitRequested{..}){lifecycle(app,"desktop exit requested event");}if matches!(event,tauri::RunEvent::Exit){lifecycle(app,"desktop exit event");stop_service(app);}});
+        .build(tauri::generate_context!())
+        .unwrap_or_else(|error| startup::abort("初始化桌面运行环境", &error.to_string()));
+    desktop.run(|app,event|{if matches!(event,tauri::RunEvent::ExitRequested{..}){lifecycle(app,"desktop exit requested event");}if matches!(event,tauri::RunEvent::Exit){lifecycle(app,"desktop exit event");stop_service(app);}});
 }
