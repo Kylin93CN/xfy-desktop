@@ -25,6 +25,7 @@ from .voice_jobs import VoiceJobs
 
 LOG = logging.getLogger(__name__)
 WAKE_REPLY_SECONDS = 10
+BUILTIN_DOUBAO = 'a0a1e714fd8b427eb0345e46ae8a1df4'
 LOCAL_VOICE_SUPPORTED = os.name != 'nt' or sys.maxsize > 2**32
 LOCAL_VOICE_UNAVAILABLE = '本地识别、离线语音和音色训练需要 Windows x64 版。'
 
@@ -73,6 +74,11 @@ class Runtime(Dialogue):
         self.apply_settings(self.settings())
 
     def install_default_animations(self):
+        bundled = self.animations.builtin_catalog['roles']
+        if bundled:
+            if not self.db.get('builtin_roles_seeded'):
+                self.install_builtin_roles(bundled)
+            return
         if self.db.get('dsh_default_animations'):
             return
         defaults=self.animations.config().get('default_dsh_animations', {})
@@ -86,6 +92,38 @@ class Runtime(Dialogue):
         main.animations={**defaults,**main.animations}
         self.db.set('roles',[item.model_dump() for item in roles])
         self.db.set('dsh_default_animations',True)
+
+    def install_builtin_roles(self, bundled):
+        available = {clip['id'] for clip in self.animations.builtin_clips()}
+        if not all(set(states.values()) <= available for states in bundled.values()):
+            return
+        roles = self.roles()
+        main = next(item for item in roles if item.id=='default')
+        legacy = self.animations.config()['default_dsh_animations']
+        retired = set(legacy.values()) - {clip['id'] for clip in self.animations.dsh_clips()}
+        main.animation_ids = [clip for clip in main.animation_ids if clip not in retired]
+        main.idle_animations = [item for item in main.idle_animations if item.animation not in retired]
+        if main.idle_animations and not any(item.weight for item in main.idle_animations):
+            main.idle_animations = []
+        main.animations = {state:clip for state,clip in main.animations.items() if clip not in retired}
+        main.animation_ids = list(dict.fromkeys([*main.animation_ids, *bundled['xiaofeiyu'].values()]))
+        for state, clip in bundled['xiaofeiyu'].items():
+            if state not in main.animations or main.animations[state]==legacy.get(state):
+                main.animations[state] = clip
+
+        peer = next((role for role in roles if role.id==BUILTIN_DOUBAO or
+                     keyword(role.persona.identity['name'])=='豆包'), None)
+        if peer is None and len(roles)<8:
+            claimed = {keyword(word) for role in roles for word in role.wake_words}
+            peer = Role(id=BUILTIN_DOUBAO, visible=False, voice=Voice(edge_name='zh-CN-XiaoxiaoNeural'),
+                        wake_words=[] if '豆包' in claimed else ['豆包'])
+            peer.persona.identity.update(name='豆包', role='桌面聊天伙伴')
+            roles.append(peer)
+        if peer:
+            peer.animation_ids = list(dict.fromkeys([*peer.animation_ids, *bundled['doubao'].values()]))
+            peer.animations = {**bundled['doubao'], **peer.animations}
+        self.db.set('roles', [item.model_dump() for item in roles])
+        self.db.set('builtin_roles_seeded', True)
 
     def settings(self):
         stored=self.db.get('settings', {})

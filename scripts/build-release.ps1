@@ -24,16 +24,29 @@ $bundle = Join-Path $stage $name
 $runtime = Join-Path $bundle 'runtime'
 $build = Join-Path $root 'release'
 $pythonArchive = Join-Path $root ".tmp/python-$pythonVersion-embed-$pythonArchitecture.zip"
-$animations = Join-Path $root 'data/dsh-pet'
-if (-not (Test-Path -LiteralPath $animations -PathType Container)) {
-    throw 'Import the upstream dsh-pet animation pack with scripts/import-dsh-assets.py before building a release.'
-}
+$animations = Join-Path $root 'resources/default-roles'
 
 Push-Location -LiteralPath $root
 try {
     New-Item -ItemType Directory -Path $runtime, $build -Force | Out-Null
-    & $BuildPython -X utf8 scripts/import-dsh-assets.py $animations --defaults-only --destination (Join-Path $bundle 'resources/dsh-pet')
-    if ($LASTEXITCODE) { throw 'Bundling verified dsh-pet animations failed.' }
+    $catalogPath = Join-Path $animations 'manifest.json'
+    $catalog = Get-Content -LiteralPath $catalogPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (@($catalog.clips).Count -ne 6 -or @($catalog.clips.file | Select-Object -Unique).Count -ne 6) {
+        throw 'A portable release requires six distinct built-in animation files.'
+    }
+    $builtIn = Join-Path $bundle 'resources/default-roles'
+    New-Item -ItemType Directory -Path (Join-Path $builtIn 'videos/builtin') -Force | Out-Null
+    Copy-Item -LiteralPath $catalogPath -Destination $builtIn
+    foreach ($clip in $catalog.clips) {
+        if ($clip.file -cnotmatch '^videos/builtin/(xiaofeiyu|doubao)-(idle|speaking|thinking)\.webm$') {
+            throw 'Invalid built-in animation filename.'
+        }
+        $sourceFile = Join-Path $animations $clip.file
+        if ((Get-FileHash -LiteralPath $sourceFile -Algorithm SHA256).Hash -ne $clip.sha256) {
+            throw "Built-in animation checksum mismatch for $($clip.file)."
+        }
+        Copy-Item -LiteralPath $sourceFile -Destination (Join-Path $builtIn $clip.file)
+    }
     if (-not (Test-Path -LiteralPath $pythonArchive)) {
         $download = Join-Path $stage 'python-download.zip'
         Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$pythonVersion/python-$pythonVersion-embed-$pythonArchitecture.zip" `
@@ -86,8 +99,8 @@ try {
 1. 完整解压到可写的本机文件夹，双击 xfy-desktop.exe。
 2. 启动时自动检查 WebView2。缺少时在弹窗中点「是」即可联网下载并安装。也可以双击 Check-WebView2.cmd 单独检查。
 3. $voiceHelp
-4. 默认内置待机、聆听、思考、说话、开心和拖动动画。作者署名、许可和来源见 resources/dsh-pet/ATTRIBUTION.md。
-   更多动画可在「一键安装 → 其他功能」下载。保留原 ZIP，点击「导入完整动画 ZIP」即可导入所选角色。
+4. 新版小肥鱼和豆包分别内置待机、说话、思考动画。要在桌面显示豆包，请在角色档案中为她开启「显示在桌面」。
+   更多 dsh-pet 动画可在「一键安装 → 其他功能」下载，再导入到所选角色。
 5. 备份时请保留应用目录下的 data 文件夹。Windows 凭据管理器里的 API Key 需在新电脑上重新填写。
 "@
     Push-Location -LiteralPath $bundle
