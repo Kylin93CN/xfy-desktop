@@ -25,7 +25,6 @@ from .voice_jobs import VoiceJobs
 
 
 LOG = logging.getLogger(__name__)
-WAKE_REPLY_SECONDS = 10
 BUILTIN_DOUBAO = 'a0a1e714fd8b427eb0345e46ae8a1df4'
 BUILTIN_ROLES_VERSION = 2
 LOCAL_VOICE_SUPPORTED = os.name != 'nt' or sys.maxsize > 2**32
@@ -389,7 +388,7 @@ class Runtime(Dialogue):
             return await self.portable.synthesis('sovits' if provider=='gpt_sovits' else 'breeze', text,
                 voice.custom_id or None, sampling, speed=voice.speed, instruction=voice.breeze.instruction)
 
-    async def speak(self, identifier, text):
+    async def speak(self, identifier, text, *, wake_reply=False):
         role = self.role(identifier)
         audio = None
         if role.voice.enabled:
@@ -410,9 +409,9 @@ class Runtime(Dialogue):
                 await self.notice('语音播放未返回完成状态。')
             finally:
                 self.playback=None
-            await asyncio.sleep(1)
+            await asyncio.sleep(.35 if wake_reply else 1)
         else:
-            await asyncio.sleep(self.settings().bubble_seconds)
+            await asyncio.sleep(1.2 if wake_reply else self.settings().bubble_seconds)
         await self.frame(identifier,'idle')
 
     async def stop(self):
@@ -541,7 +540,7 @@ class Runtime(Dialogue):
     def refresh_listening(self):
         if self.listen_expiry:
             self.listen_expiry.cancel()
-        seconds=WAKE_REPLY_SECONDS if self.single_turn else self.settings().continuous_seconds
+        seconds=self.settings().continuous_seconds
         self.active_until=time.monotonic()+seconds
 
         def expire():
@@ -568,16 +567,15 @@ class Runtime(Dialogue):
         if not self.local_voice_supported:
             raise ValueError(LOCAL_VOICE_UNAVAILABLE)
 
-    async def begin_listening(self, identifier, *, single_turn=False):
+    async def begin_listening(self, identifier):
         self.require_local_voice()
         if self.paused or not self.role(identifier).visible:
             raise ValueError('请先显示角色并解除暂停。')
         if self.active_role!=identifier:
             await self.end_listening()
-        if self.active_role!=identifier or self.single_turn!=single_turn:
+        if self.active_role!=identifier:
             self.active_role=identifier
-            self.single_turn=single_turn
-            await self.emit('asr.conversation',{'role_id':identifier,'single_turn':single_turn})
+            await self.emit('asr.conversation',{'role_id':identifier,'single_turn':False})
         self.refresh_listening()
         if not self.run_id:
             await self.frame(identifier,'listening')
@@ -612,18 +610,22 @@ class Runtime(Dialogue):
                         matches.append((exact,len(keyword(word)),role.id,remainder))
         if matches:
             _,_,identifier,text=max(matches)
-            continuous=self.active_role==identifier and not self.single_turn and time.monotonic()<=self.active_until
-            await self.begin_listening(identifier,single_turn=not continuous)
+            if not text:
+                await self.begin_listening(identifier)
+                answer = '小鱼在呢' if identifier=='default' else '我在呢'
+                await self.start(lambda: self.speak(identifier,answer,wake_reply=True))
+            else:
+                if self.active_role==identifier and time.monotonic()<=self.active_until:
+                    self.refresh_listening()
+                else:
+                    await self.end_listening()
+                await self.chat(identifier,text)
+            return {'text':text,'listening':bool(self.active_role)}
         elif time.monotonic()>self.active_until:
             await self.end_listening()
         if self.active_role:
-            identifier=self.active_role
-            if text:
-                if self.single_turn:
-                    await self.end_listening()
-                else:
-                    self.refresh_listening()
-                await self.chat(identifier,text)
+            self.refresh_listening()
+            await self.chat(self.active_role,text)
         return {'text':text,'listening':bool(self.active_role)}
 
     async def set_paused(self, value):
